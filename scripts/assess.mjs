@@ -122,11 +122,11 @@ async function main() {
   if (!dir) die('Usage: see the header of scripts/assess.mjs');
   if (cmd === 'collect') return collect(dir);
   const pipeline = await import('./lib/pipeline-node.mjs');
-  if (cmd === 'evaluate') return pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route') });
+  if (cmd === 'evaluate') return pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev') });
   if (cmd === 'narrate') return pipeline.narrateDir(dir);
   if (cmd === 'run') {
     await collect(dir);
-    await pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route') });
+    await pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev') });
     if (process.env.WORKERS_AI_ACCOUNT_ID) await pipeline.narrateDir(dir);
     return pipeline.renderDir(dir, { pdf: argv.includes('--pdf'), png: argv.includes('--png') });
   }

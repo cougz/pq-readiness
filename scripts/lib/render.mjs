@@ -7,7 +7,7 @@ import { STATUS, RANK, AREA_OF, computeScore } from './score.mjs';
 
 const EVIDENCE = ['Measured', 'Configured', 'Inferred'];
 // Bump when the HTML or CSS changes, so the Worker re-renders reports it stored with an older renderer.
-export const RENDER_VERSION = '2026-12-17u';
+export const RENDER_VERSION = '2026-12-17v';
 
 export const L = {
   en: {
@@ -151,6 +151,24 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
   const pqZones = zones.filter((z) => typeof z.visitorPqShare === 'number');
   const totalReq = pqZones.reduce((s, z) => s + (z.visitorTlsRequests || 0), 0);
   const overallPq = totalReq ? Math.round((pqZones.reduce((s, z) => s + z.visitorPqShare * (z.visitorTlsRequests || 0), 0) / totalReq) * 10) / 10 : null;
+  const delta = R.delta || null;
+  const deltaChip = delta && typeof delta.scoreDelta === 'number'
+    ? (delta.scoreDelta > 0
+      ? `+${delta.scoreDelta} ${de ? 'seit' : 'since'} ${fmtDatePlain(delta.previousDate)}`
+      : delta.scoreDelta < 0
+        ? `${delta.scoreDelta} ${de ? 'seit' : 'since'} ${fmtDatePlain(delta.previousDate)}`
+        : `${de ? 'Unverändert seit' : 'Unchanged since'} ${fmtDatePlain(delta.previousDate)}`)
+    : '';
+  const deltaTone = delta && typeof delta.scoreDelta === 'number' ? (delta.scoreDelta > 0 ? 'up' : delta.scoreDelta < 0 ? 'down' : 'flat') : 'flat';
+  const newSet = new Set((delta && delta.newFindings) || []);
+  const openSet = new Set((delta && delta.stillOpen) || []);
+  const historyList = Array.isArray(R.history) && R.history.length > 1
+    ? R.history.map((h, idx) => ({
+      dateLabel: fmtDatePlain(h.date),
+      score: h.score,
+      runLabel: de ? `Lauf ${h.runNumber || idx + 1}` : `Run #${h.runNumber || idx + 1}`,
+    }))
+    : null;
   const sortedFindings = findings.slice().sort((a, b) => RANK[a.status] - RANK[b.status]);
   const main = sortedFindings.filter((f) => ['Red', 'Amber'].includes(f.status));
   const redCount = findings.filter((f) => f.status === 'Red').length;
@@ -184,7 +202,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     outroFallback: 'Das Assessment ist abgeschlossen. Der Maßnahmenplan zeigt die nächsten Schritte.',
     outroSideStat: () => `${T.assessment} · ${fmtDatePlain(m.collectedAt)} · Keine Zertifizierung`,
     areasRow: 'Status pro Bereich', oneTitle: 'Einseiter', openOne: 'Einseiter / PDF', printL: 'Einseiter drucken oder als PDF',
-    copyMd: 'Für einen Agenten kopieren', copyRaw: 'Vollständige Analyse kopieren', copied: 'Kopiert', copyFailed: 'Kopieren nicht erlaubt. Bitte den Text von Hand kopieren.',
+    copyMd: 'Für einen Agenten kopieren', copyRaw: 'Vollständige Analyse kopieren', retestLabel: 'Erneut testen', copied: 'Kopiert', copyFailed: 'Kopieren nicht erlaubt. Bitte den Text von Hand kopieren.',
     agentIntro: (c) => `Hier ist ein Bericht, den ich bekommen habe. Hilf mir, das zu beheben. Der Bericht unten ist ein Read-only-Assessment der Post-Quanten-Bereitschaft von ${c}, und du hast Zugriff auf dieses Cloudflare-Konto. Prüfe die Befunde am Konto, beginne mit den Maßnahmen für diese Woche, prüfe die Cloudflare-Dokumentation, und frage nach, bevor du etwas änderst. Sag nicht, RSA oder elliptische Kurven seien gebrochen, und versprich keine Compliance.`,
   } : {
     brand: 'PQ readiness', autoplay: 'Autoplay', pause: 'Pause', sound: 'Sound', muteSound: 'Mute sound', turnSoundOn: 'Turn sound on', contents: 'Contents', prev: 'Previous', next: 'Next', close: 'Close',
@@ -210,7 +228,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     outroFallback: 'The assessment is complete. Use the action plan to guide the next changes.',
     outroSideStat: () => `${T.assessment} · ${fmtDatePlain(m.collectedAt)} · Not a certification`,
     areasRow: 'Status by area', oneTitle: 'One-pager', openOne: 'One-pager / PDF', printL: 'Print the one-pager or save as PDF',
-    copyMd: 'Copy for an agent', copyRaw: 'Copy full analysis', copied: 'Copied', copyFailed: 'Copying was blocked. Select the text and copy it by hand.',
+    copyMd: 'Copy for an agent', copyRaw: 'Copy full analysis', retestLabel: 'Test again', copied: 'Copied', copyFailed: 'Copying was blocked. Select the text and copy it by hand.',
     agentIntro: (c) => `Here is a report I've got, help me fix it. The report below is a read-only post-quantum readiness assessment of ${c}, and you have access to that Cloudflare account. Check the findings against the account, start with the actions for this week, check the Cloudflare documentation, and ask before you change anything. Do not say RSA or elliptic curves are broken, and do not promise compliance.`,
   };
 
@@ -271,6 +289,8 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     confirm: f.confirm || '',
     owner: f.owner || '',
     service: f.service && f.service !== 'None' ? f.service : '',
+    deltaTag: newSet.has(f.id) ? (de ? 'Neu' : 'New') : openSet.has(f.id) ? (de ? 'Noch offen' : 'Still open') : '',
+    deltaTone: newSet.has(f.id) ? 'new' : 'open',
     sources: (f.sources || []).map((s) => ({ code: s, title: (SOURCES[s] && SOURCES[s].title) || s, url: (SOURCES[s] && SOURCES[s].url) || null })),
   }));
 
@@ -313,6 +333,8 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       score: score ?? 0, outOf: 100, outOfLabel: T.of100.replace('/', '').trim() ? (de ? 'von 100' : 'of 100') : 'of 100',
       label: T.labels[label] || label,
       labelStatus: redCount ? 'Red' : amberCount ? 'Amber' : 'Green',
+      deltaChip,
+      deltaTone,
       kpis: [
         { label: D.kpiZones, value: String(m.zoneCount ?? zones.length) },
         { label: D.kpiPq, value: overallPq != null ? `${overallPq}%` : 'n/a' },
@@ -385,7 +407,8 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       kicker: `${T.readOnly} · ${fmtDatePlain(m.collectedAt)}`,
       titleHtml: D.outroTitle,
       copy: firstWeek ? (de ? `Die wichtigsten Schritte liegen vor. Erster Schritt diese Woche: ${firstWeek}` : `The stack is ready for the next move. First step this week: ${firstWeek}`) : D.outroFallback,
-      export: { copyMd: D.copyMd, copyRaw: D.copyRaw, copied: D.copied, openOne: D.openOne },
+      export: { copyMd: D.copyMd, copyRaw: D.copyRaw, copied: D.copied, openOne: D.openOne, retest: links.retest || '', retestLabel: D.retestLabel },
+      history: historyList,
       side: {
         tag: `L8 · ${customerUpper}`,
         sentence: `${T.preparedBy} ${m.preparedBy}.`,
@@ -491,6 +514,7 @@ export function renderMarkdown(R, { checksMd } = {}) {
     `- **${T.score}** ${score === null ? 'n/a' : score} / 100, ${T.labels[label] || label}`,
     `- **${T.account}** ${m.accountName}${m.plan ? ` (${m.plan})` : ''}, ${m.zoneCount} ${T.zones}`,
     `- **${M.collected}** ${date(m.collectedAt)}, ${M.window} ${M.hours(m.windowHours || 24)}`,
+    R.delta ? `- **${lang === 'de' ? 'Lauf' : 'Attempt'}** #${R.delta.runNumber} (${R.delta.scoreDelta >= 0 ? '+' : ''}${R.delta.scoreDelta} ${lang === 'de' ? 'gegenüber' : 'vs'} ${date(R.delta.previousDate)}${R.delta.resolved.length ? `, ${lang === 'de' ? 'behoben' : 'resolved'}: ${R.delta.resolved.join(', ')}` : ''})` : null,
     `- **${T.preparedBy}** ${m.preparedBy}`,
     R.facts && typeof R.facts.overallVisitorPq === 'number' ? `- **${M.overall}** ${R.facts.overallVisitorPq}%` : null,
   ].filter(Boolean).join('\n'));

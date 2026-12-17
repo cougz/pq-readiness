@@ -157,10 +157,20 @@ async function handle(request, env, ctx) {
       if (!ACCOUNT.test(b.accountId || '')) return err(400, 'Bad account ID.');
       const zones = Array.isArray(b.zones) ? b.zones.filter((z) => typeof z === 'string' && ZONE.test(z)).slice(0, 50) : [];
       const id = randomString(18);
+      let previousRunId = typeof b.previousRunId === 'string' && ID.test(b.previousRunId) ? b.previousRunId : null;
+      if (!previousRunId) {
+        const list = await env.REPORTS.list({ prefix: `u/${owner}/`, include: ['customMetadata'], limit: 1000 });
+        const match = list.objects
+          .filter((o) => o.key.endsWith('/report.html') && o.customMetadata && o.customMetadata.accountId === b.accountId)
+          .map((o) => o.customMetadata)
+          .sort((x, y) => String(y.collectedAt || '').localeCompare(String(x.collectedAt || '')))[0];
+        if (match && match.id && ID.test(match.id)) previousRunId = match.id;
+      }
       const job = {
         id, owner, email, token: await bearer(env, session), route: session.creds.kind === 'oauth' ? 'oauth' : 'token',
         accountId: b.accountId, zones, hours: 24, lang: b.lang === 'de' ? 'de' : 'en',
         customer: String(b.customer || '').slice(0, 80) || undefined, preparedBy: String(b.preparedBy || '').slice(0, 80) || undefined,
+        previousRunId,
       };
       await env.RUNS.get(env.RUNS.idFromName(id)).start(job);
       return json({ id }, 202);
@@ -185,7 +195,8 @@ async function handle(request, env, ctx) {
     if (obj && file === 'report.html' && obj.customMetadata.renderVersion !== RENDER_VERSION) {
       const rj = await env.REPORTS.get(`u/${owner}/${r[1]}/report.json`);
       if (rj) {
-        const page = renderHtml(JSON.parse(await rj.text()), { css: reportCss, checksMd });
+        const repObj = JSON.parse(await rj.text());
+        const page = renderHtml(repObj, { css: reportCss, checksMd, links: { json: `/r/${r[1]}/report.json`, retest: `/?retest=${repObj.meta && repObj.meta.accountId || ''}&prev=${r[1]}` } });
         const meta = { ...(obj.customMetadata || {}), renderVersion: RENDER_VERSION };
         await env.REPORTS.put(`u/${owner}/${r[1]}/report.html`, page, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: meta });
         obj = { body: page, httpMetadata: { contentType: 'text/html; charset=utf-8' } };

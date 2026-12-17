@@ -664,6 +664,36 @@ export function evaluate(collection, opts = {}) {
   const { score, label, scoredCount, infoCount } = computeScore(areas, scoring);
   const labelWord = { 'Ready': t('ready', 'bereit'), 'Mostly ready': t('mostly ready', 'weitgehend bereit'), 'Partly ready': t('partly ready', 'teilweise bereit'), 'Not ready': t('not ready', 'nicht bereit') }[label];
   const overall = totalVisitorTls ? Math.round((sum(withTraffic.map((z) => z.analytics.visitorPqShare * z.analytics.visitorTlsRequests)) / totalVisitorTls) * 10) / 10 : null;
+  const prev = opts.previousReport && opts.previousReport.meta ? opts.previousReport : null;
+  let delta = null;
+  let history = [{ date: collection.collectedAt, score, label, runNumber: 1 }];
+  if (prev) {
+    const prevScore = prev.facts && typeof prev.facts.score === 'number' ? prev.facts.score : null;
+    const prevPrio = (prev.findings || []).filter((f) => f.status === 'Red' || f.status === 'Amber');
+    const curPrio = findings.filter((f) => f.status === 'Red' || f.status === 'Amber');
+    const prevIds = new Set(prevPrio.map((f) => f.id));
+    const curIds = new Set(curPrio.map((f) => f.id));
+    const resolved = prevPrio.filter((f) => !curIds.has(f.id)).map((f) => f.id);
+    const stillOpen = curPrio.filter((f) => prevIds.has(f.id)).map((f) => f.id);
+    const newFindings = curPrio.filter((f) => !prevIds.has(f.id)).map((f) => f.id);
+    const scoreDelta = (typeof score === 'number' && typeof prevScore === 'number') ? score - prevScore : null;
+    const prevHist = Array.isArray(prev.history) && prev.history.length
+      ? prev.history
+      : [{ date: prev.meta.collectedAt, score: prevScore, label: prev.facts && prev.facts.label, runNumber: (prev.delta && prev.delta.runNumber) || 1 }];
+    const runNumber = prevHist.length + 1;
+    history = [...prevHist, { date: collection.collectedAt, score, label, runNumber }];
+    delta = {
+      runNumber,
+      previousDate: prev.meta.collectedAt,
+      previousScore: prevScore,
+      previousLabel: prev.facts && prev.facts.label,
+      scoreDelta,
+      resolved,
+      stillOpen,
+      newFindings,
+    };
+  }
+
   const sum1 = t(`${customer} scores ${score ?? 'no score'} of 100 and is ${labelWord} for post-quantum encryption.`, `${customer} erreicht ${score ?? 'keinen Wert'} von 100 Punkten und ist ${labelWord} für Post-Quanten-Verschlüsselung.`);
   const sum2 = withTraffic.length
     ? (radarTested.length && !radarNoPq.length
@@ -674,7 +704,14 @@ export function evaluate(collection, opts = {}) {
   const firstWeek = checks.filter((c) => c.finding && c.finding.action && c.finding.action.tier === 'week').sort((a, b) => tierOrder(a) - tierOrder(b))[0];
   const sum3 = firstWeek ? firstWeek.finding.finding.split(/(?<=\.)\s/)[0] : '';
   const sum4 = firstWeek ? (firstWeek.finding.action.lead || t('This is the first step in the action plan.', 'Das ist der erste Schritt im Maßnahmenplan.')) : t('No action is due this week.', 'Diese Woche ist keine Maßnahme fällig.');
-  const summary = [sum1, sum2, sum3, sum4].filter(Boolean).join(' ');
+  const sumDelta = delta && typeof delta.scoreDelta === 'number'
+    ? (delta.scoreDelta > 0
+      ? t(` That is up ${delta.scoreDelta} points from ${delta.previousScore} on ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, with ${delta.resolved.join(', ')} resolved` : ''}.`, ` Das sind ${delta.scoreDelta} Punkte mehr als die ${delta.previousScore} Punkte vom ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, nachdem ${delta.resolved.join(', ')} behoben wurde` : ''}.`)
+      : delta.scoreDelta < 0
+        ? t(` That is down ${Math.abs(delta.scoreDelta)} points from ${delta.previousScore} on ${date(delta.previousDate.slice(0, 10))}.`, ` Das sind ${Math.abs(delta.scoreDelta)} Punkte weniger als die ${delta.previousScore} Punkte vom ${date(delta.previousDate.slice(0, 10))}.`)
+        : t(` The score is unchanged from ${date(delta.previousDate.slice(0, 10))}.`, ` Der Score ist unverändert gegenüber dem ${date(delta.previousDate.slice(0, 10))}.`))
+    : '';
+  const summary = [sum1 + sumDelta, sum2, sum3, sum4].filter(Boolean).join(' ');
 
   const timeline = [
     { date: (collection.collectedAt || asOf).slice(0, 10), label: t('Data collected', 'Daten erhoben') },
@@ -746,6 +783,8 @@ export function evaluate(collection, opts = {}) {
     ...(Object.keys(scoring).length ? { scoring } : {}),
     zones: zoneRows,
     facts: { score, label, scoredCount, infoCount, overallVisitorPq: overall },
+    history,
+    ...(delta ? { delta } : {}),
   };
   return report;
 }

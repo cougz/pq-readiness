@@ -99,6 +99,7 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
   </div>
 </section>
 <section class="sec" id="scope" hidden><div class="sh"><span class="sn">02</span><div><h2>Choose what to check</h2><p class="sub">Up to 50 zones per run. Each zone takes a few seconds.</p></div></div>
+  <div id="prevBanner" class="note" hidden style="margin:0 0 18px"></div>
   <div class="grid2">
     <label class="f">Account<select class="in" id="account"></select></label>
     <label class="f">Customer name on the report<input class="in" id="customer" maxlength="80"></label>
@@ -119,20 +120,27 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
 const $=s=>document.querySelector(s);
 const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'content-type':'application/json',...(o.headers||{})}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let accounts=[],lang='en';
+let accounts=[],reportsCache=[],lang='en',retestAcc=new URLSearchParams(location.search).get('retest')||'',retestPrev=new URLSearchParams(location.search).get('prev')||'';
+function setLang(v){lang=v==='de'?'de':'en';document.querySelectorAll('#lang button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===lang))}
+function showPrevBanner(id){const prev=reportsCache.find(r=>r.accountId===id);const b=$('#prevBanner');if(!prev){b.hidden=true;return}
+ b.hidden=false;b.innerHTML='Last tested <b>'+esc((prev.collectedAt||'').slice(0,10))+'</b>: <b>'+esc(prev.score)+' / 100</b> ('+esc(prev.label)+'). This run will compare against it and refine the summary.';
+ if(prev.lang)setLang(prev.lang);if(prev.customer&&!$('#customer').dataset.edited)$('#customer').value=prev.customer}
 async function loadSession(){const s=await api('/api/session');if(!s.connected){$('#connectCards').hidden=false;$('#connected').hidden=true;$('#scope').hidden=true;return}
  $('#connectCards').hidden=true;$('#connected').hidden=false;$('#connected').textContent=(s.kind==='oauth'?'Signed in with Cloudflare':'Connected with an API token')+'. The connection ends after one hour.';
- $('#scope').hidden=false;accounts=(await api('/api/accounts')).accounts;$('#account').innerHTML=accounts.map(a=>'<option value="'+a.id+'">'+esc(a.name)+'</option>').join('');
+ $('#scope').hidden=false;accounts=(await api('/api/accounts')).accounts;try{reportsCache=(await api('/api/reports')).reports}catch{}
+ $('#account').innerHTML=accounts.map(a=>'<option value="'+a.id+'">'+esc(a.name)+'</option>').join('');
+ if(retestAcc&&accounts.some(a=>a.id===retestAcc))$('#account').value=retestAcc;
  if(!$('#preparedBy').value)$('#preparedBy').value=${JSON.stringify(email)};await loadZones()}
-async function loadZones(){const id=$('#account').value;const a=accounts.find(x=>x.id===id);$('#customer').value=a?a.name:'';$('#zones').innerHTML='<p class="sub">Loading zones…</p>';
+async function loadZones(){const id=$('#account').value;const a=accounts.find(x=>x.id===id);$('#customer').value=a?a.name:'';showPrevBanner(id);$('#zones').innerHTML='<p class="sub">Loading zones…</p>';
  const z=(await api('/api/zones?account='+id)).zones;$('#zones').innerHTML=z.length?z.map((x,i)=>'<label class="z"><input type="checkbox" value="'+esc(x.name)+'"'+(i<50?' checked':'')+'>'+esc(x.name)+'<small>'+esc(x.plan)+'</small></label>').join(''):'<p class="sub">This account has no zones. The account checks still run.</p>'}
 $('#account').addEventListener('change',()=>loadZones().catch(e=>alert(e.message)));
+$('#customer').addEventListener('input',()=>{$('#customer').dataset.edited='1'});
 $('#all').onclick=()=>document.querySelectorAll('#zones input').forEach((c,i)=>c.checked=i<50);$('#none').onclick=()=>document.querySelectorAll('#zones input').forEach(c=>c.checked=false);
-document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>{lang=b.dataset.v;document.querySelectorAll('#lang button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>setLang(b.dataset.v));
 $('#tokenForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('/auth/token',{method:'POST',body:JSON.stringify({token:$('#token').value.trim()})});$('#token').value='';await loadSession()}catch(err){alert(err.message)}b.disabled=false});
 $('#disconnect').onclick=async()=>{await api('/api/logout',{method:'POST',body:'{}'});location.href='/'};
 $('#run').onclick=async()=>{const zones=[...document.querySelectorAll('#zones input:checked')].map(c=>c.value);if(zones.length>50){alert('Pick at most 50 zones.');return}
- $('#run').disabled=true;try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({accountId:$('#account').value,zones,lang,customer:$('#customer').value,preparedBy:$('#preparedBy').value})});follow(r.id)}catch(e){alert(e.message);$('#run').disabled=false}};
+ $('#run').disabled=true;const prev=reportsCache.find(r=>r.accountId===$('#account').value);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({accountId:$('#account').value,zones,lang,customer:$('#customer').value,preparedBy:$('#preparedBy').value,previousRunId:(retestPrev||(prev&&prev.id)||undefined)})});follow(r.id)}catch(e){alert(e.message);$('#run').disabled=false}};
 const ORDER=['collect','evaluate','narrate','render','done'];
 async function follow(id){$('#progress').hidden=false;$('#progress').scrollIntoView({behavior:'smooth'});history.replaceState(null,'','/?run='+id);
  for(;;){let s;try{s=await api('/api/runs/'+id)}catch(e){$('#progMsg').innerHTML='<div class="note err">'+esc(e.message)+'</div>';return}
@@ -141,7 +149,7 @@ async function follow(id){$('#progress').hidden=false;$('#progress').scrollIntoV
   if(s.state==='done'){$('#progMsg').innerHTML='<div class="note ok">The report is ready. Score '+esc(s.score)+' of 100, '+esc(s.label)+'. <a href="/r/'+id+'">Open the report</a></div>';$('#run').disabled=false;loadReports();return}
   if(s.state==='failed'){$('#progMsg').innerHTML='<div class="note err">'+esc(s.error)+'</div>';$('#run').disabled=false;return}
   await new Promise(r=>setTimeout(r,2500))}}
-async function loadReports(){try{const r=(await api('/api/reports')).reports;$('#reportList').innerHTML=r.length?'<table><thead><tr><th>Date</th><th>Customer</th><th>Zones</th><th>Score</th><th></th></tr></thead><tbody>'+r.map(x=>'<tr><td>'+esc((x.collectedAt||'').slice(0,10))+'</td><td>'+esc(x.customer)+'</td><td>'+esc(x.zoneCount)+'</td><td><span class="score">'+esc(x.score)+'</span> '+esc(x.label)+'</td><td class="row"><a class="btn ghost small" href="/r/'+x.id+'">Open</a><button class="btn ghost small" data-del="'+x.id+'">Delete</button></td></tr>').join('')+'</tbody></table>':'<p class="sub">No reports yet.</p>';
+async function loadReports(){try{const r=(await api('/api/reports')).reports;reportsCache=r;$('#reportList').innerHTML=r.length?'<table><thead><tr><th>Date</th><th>Customer</th><th>Zones</th><th>Score</th><th></th></tr></thead><tbody>'+r.map(x=>{const d=x.scoreDelta!==undefined&&x.scoreDelta!==''?Number(x.scoreDelta):null;const dStr=d===null?'':(d>0?' (+'+d+')':d<0?' ('+d+')':' (0)');const rn=Number(x.runNumber||1)>1?' · Run #'+x.runNumber:'';return '<tr><td>'+esc((x.collectedAt||'').slice(0,10))+esc(rn)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(x.zoneCount)+'</td><td><span class="score">'+esc(x.score)+'</span> '+esc(x.label)+esc(dStr)+'</td><td class="row"><a class="btn ghost small" href="/r/'+x.id+'">Open</a><button class="btn ghost small" data-del="'+x.id+'">Delete</button></td></tr>'}).join('')+'</tbody></table>':'<p class="sub">No reports yet.</p>';
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this report?'))return;await api('/api/reports/'+b.dataset.del,{method:'DELETE'});loadReports()})}catch(e){$('#reportList').innerHTML='<div class="note err">'+esc(e.message)+'</div>'}}
 loadSession().catch(e=>{$('#connected').hidden=false;$('#connected').className='note err';$('#connected').textContent=e.message});loadReports();
 const run=new URLSearchParams(location.search).get('run');if(run)follow(run);

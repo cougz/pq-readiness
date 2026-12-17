@@ -18,8 +18,26 @@ export function evaluateDir(dir, opts = {}) {
   // Origin tests run with OpenSSL outside the collector, one origin-<host>.txt per origin (see SKILL.md).
   const originTests = fs.readdirSync(dir).filter((f) => /^origin-.+\.txt$/.test(f)).sort()
     .map((f) => ({ name: f.replace(/^origin-|\.txt$/g, ''), text: read(path.join(dir, f)) }));
-  const clean = Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined && v !== null));
-  const report = evaluate(collection, { ...clean, originTests });
+  let previousReport = opts.previousReport || null;
+  if (!previousReport && opts.prev) {
+    previousReport = readJson(opts.prev);
+  } else if (!previousReport) {
+    // Auto-detect the most recent prior report for the same accountId in sibling report folders.
+    const parent = path.dirname(path.resolve(dir));
+    const self = path.basename(path.resolve(dir));
+    try {
+      const cands = fs.readdirSync(parent)
+        .filter((d) => d !== self)
+        .map((d) => path.join(parent, d, 'report.json'))
+        .filter((f) => fs.existsSync(f))
+        .map((f) => { try { return readJson(f); } catch { return null; } })
+        .filter((r) => r && r.meta && r.meta.accountId === collection.accountId && r.meta.collectedAt < collection.collectedAt)
+        .sort((a, b) => String(b.meta.collectedAt).localeCompare(String(a.meta.collectedAt)));
+      if (cands.length) previousReport = cands[0];
+    } catch {}
+  }
+  const clean = Object.fromEntries(Object.entries(opts).filter(([k, v]) => k !== 'prev' && v !== undefined && v !== null));
+  const report = evaluate(collection, { ...clean, originTests, previousReport });
   writeJson(path.join(dir, 'report.json'), report);
   const f = report.facts;
   console.log(`EVALUATED ${f.score === null ? 'n/a' : f.score} of 100, ${f.label}, ${report.findings.length} findings -> ${path.join(dir, 'report.json')}`);

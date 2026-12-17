@@ -4,7 +4,7 @@
 // passes `run(input)` (env.AI.run in the Worker, the Workers AI REST API in the CLI).
 
 export const MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
-export const PROMPT_VERSION = '2026-12-17';
+export const PROMPT_VERSION = '2026-12-18';
 const SEED = 1214;
 const LABELS = {
   en: { 'Ready': 'ready', 'Mostly ready': 'mostly ready', 'Partly ready': 'partly ready', 'Not ready': 'not ready' },
@@ -33,6 +33,15 @@ export function narrationInput(R) {
     alreadyWorks: (R.inPlace || []).slice(0, 4),
     mainFindings: main.slice(0, 3).map((x) => ({ id: x.id, status: x.status, finding: x.finding })),
     week: (R.actions && R.actions.week || []).map((a) => a.text),
+    ...(R.delta ? {
+      attempt: R.delta.runNumber,
+      previousScore: R.delta.previousScore,
+      scoreDelta: R.delta.scoreDelta,
+      scoreChangeAbs: typeof R.delta.scoreDelta === 'number' ? Math.abs(R.delta.scoreDelta) : null,
+      resolvedFindings: R.delta.resolved,
+      stillOpenFindings: R.delta.stillOpen,
+      newFindings: R.delta.newFindings,
+    } : {}),
     templateSummary: R.templateSummary || R.summary,
   };
 }
@@ -60,7 +69,7 @@ export function lintSummary(text, R, input = narrationInput(R)) {
   const s = String(text || '').trim();
   if (!s) return ['empty answer'];
   if (/[\u2012-\u2015]|\s-\s|--/.test(s)) p.push('uses a dash');
-  if (/[:;()[\]{}]/.test(s.replace(/`[^`]*`/g, ''))) p.push('uses a colon, semicolon or bracket');
+  if (/[:;()[\]{}]/.test(s.replace(/`[^`]*`/g, '').replace(/\b[0-9a-f]*::[0-9a-f:]*/gi, ''))) p.push('uses a colon, semicolon or bracket');
   if (/[*#_>|]|^\s*[-+]\s/m.test(s.replace(/`[^`]*`/g, ''))) p.push('uses Markdown');
   if (/\n/.test(s)) p.push('more than one paragraph');
   const n = sentences(s);

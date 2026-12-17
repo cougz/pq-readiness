@@ -56,7 +56,12 @@ export class AssessmentRun extends DurableObject {
         onProgress: (p) => this.setStatus({ zonesDone: p.done, zonesTotal: p.total }),
       });
       await this.setStatus({ step: 'evaluate' });
-      let report = evaluate(collection, { lang: job.lang, customer: job.customer, preparedBy: job.preparedBy, accessRoute: job.route });
+      let previousReport = null;
+      if (job.previousRunId) {
+        const prevObj = await this.env.REPORTS.get(`u/${job.owner}/${job.previousRunId}/report.json`);
+        if (prevObj) { try { previousReport = JSON.parse(await prevObj.text()); } catch {} }
+      }
+      let report = evaluate(collection, { lang: job.lang, customer: job.customer, preparedBy: job.preparedBy, accessRoute: job.route, previousReport });
       if (job.ai !== false && this.env.AI) {
         await this.setStatus({ step: 'narrate' });
         report = await narrate(report, {
@@ -67,12 +72,14 @@ export class AssessmentRun extends DurableObject {
       await this.setStatus({ step: 'render' });
       const v = validateReport(report, checksMd);
       if (v.errors.length) throw new Error('Report validation failed: ' + v.errors.join('; '));
-      const html = renderHtml(report, { css: reportCss, checksMd, links: { json: `/r/${job.id}/report.json` } });
+      const html = renderHtml(report, { css: reportCss, checksMd, links: { json: `/r/${job.id}/report.json`, retest: `/?retest=${job.accountId}&prev=${job.id}` } });
       const prefix = `u/${job.owner}/${job.id}/`;
       const meta = {
         id: job.id, customer: report.meta.customer, accountName: report.meta.accountName, accountId: report.meta.accountId,
         zoneCount: String(report.meta.zoneCount), score: String(report.facts.score ?? ''), label: report.facts.label,
         lang: report.meta.lang, collectedAt: report.meta.collectedAt, summarySource: report.summarySource || 'template', renderVersion: RENDER_VERSION,
+        runNumber: String(report.delta ? report.delta.runNumber : 1),
+        scoreDelta: report.delta && typeof report.delta.scoreDelta === 'number' ? String(report.delta.scoreDelta) : '',
       };
       await Promise.all([
         this.env.REPORTS.put(prefix + 'report.html', html, { httpMetadata: { contentType: 'text/html; charset=utf-8' }, customMetadata: meta }),

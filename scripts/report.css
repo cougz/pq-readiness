@@ -687,3 +687,28 @@ body.shots{overflow:visible;height:auto}
 .ws-kpi-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:clamp(26px,2.6vw,40px)}
 
 @media (prefers-color-scheme:dark){.deck-brand-sub{color:#a8a09a}}
+
+/* Follow-up run delta chips & outro progress timeline */
+.ws-score-gauge-label{bottom:-28px;min-width:260px;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px}
+.ws-delta-chip{display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;font:500 10.5px/1 var(--r3-mono);letter-spacing:.7px;text-transform:uppercase;border:1px solid rgba(21,20,20,.16);background:rgba(21,20,20,.04);color:var(--r3-ink)}
+.ws-delta-chip[data-tone=up]{border-color:rgba(19,119,79,.35);background:rgba(47,191,143,.12);color:var(--ws-green)}
+.ws-delta-chip[data-tone=down]{border-color:rgba(196,50,27,.35);background:rgba(229,72,77,.12);color:var(--ws-red)}
+.ws-delta-tag{font:500 9px/1 var(--r3-mono);letter-spacing:.8px;text-transform:uppercase;padding:3px 7px;border-radius:999px;border:1px solid rgba(21,20,20,.18);color:#6f6862}
+.ws-delta-tag[data-tone=new]{border-color:var(--r3-orange);color:var(--r3-orange);background:rgba(255,94,31,.08)}
+.ws-outro-actions a.r3-button{text-decoration:none}
+.ws-outro-history{display:flex;flex-wrap:wrap;gap:0;margin-top:26px;padding-top:18px;border-top:1px dashed rgba(21,20,20,.16);max-width:560px}
+.ws-hist-step{position:relative;flex:1;min-width:110px;padding:14px 14px 0 0;border-top:2px solid rgba(21,20,20,.14);margin-top:-1px;display:grid;gap:3px}
+.ws-hist-step.is-now{border-top-color:var(--r3-orange)}
+.ws-hist-dot{position:absolute;left:0;top:-6px;width:10px;height:10px;border-radius:50%;background:var(--r3-cream);border:2px solid rgba(21,20,20,.3)}
+.ws-hist-step.is-now .ws-hist-dot{background:var(--r3-orange);border-color:var(--r3-orange);box-shadow:0 0 0 4px rgba(255,94,31,.16)}
+.ws-hist-date{font:400 10px/1.2 var(--r3-mono);letter-spacing:.9px;text-transform:uppercase;color:#6f6862}
+.ws-hist-step b{font:500 16px/1.2 var(--r3-sans);letter-spacing:-.02em}
+.ws-hist-step small{font:400 10px/1.2 var(--r3-mono);letter-spacing:.7px;text-transform:uppercase;color:#6f6862}
+@media (prefers-color-scheme:dark){
+  .ws-delta-chip{border-color:rgba(255,251,245,.2);background:rgba(255,251,245,.07);color:var(--r3-cream)}
+  .ws-delta-tag{border-color:rgba(255,251,245,.22);color:#a8a09a}
+  .ws-outro-history{border-top-color:rgba(255,251,245,.16)}
+  .ws-hist-step{border-top-color:rgba(255,251,245,.18)}
+  .ws-hist-dot{background:var(--r3-coal);border-color:rgba(255,251,245,.38)}
+  .ws-hist-date,.ws-hist-step small{color:#a8a09a}
+}
