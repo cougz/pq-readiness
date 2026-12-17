@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pq-readiness",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // Account Tim, not the corporate account, so the corporate Access scans do not apply.
+  "account_id": "9c0e55ad8906a05169a1259400c71e5b",
+  // Only reachable through the custom domain, which sits behind a Cloudflare Access app.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "pq-readiness.cloudemo.org", "custom_domain": true }],
+  "ai": { "binding": "AI", "remote": true },
+  "kv_namespaces": [{ "binding": "KV", "id": "145994cec2534320931d4bf14d6f9f64" }],
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "pq-readiness-reports" }],
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "AssessmentRun" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AssessmentRun"] }],
+  // The Worker bundles the same collector, stylesheet, rule catalogue and prompt as the CLI, as text.
+  "rules": [{ "type": "Text", "globs": ["**/*.md", "**/*.css", "**/scripts/collect.js"], "fallthrough": true }],
+  "limits": { "cpu_ms": 120000 },
+  "observability": { "enabled": true },
+  "vars": {
+    "PUBLIC_URL": "https://pq-readiness.cloudemo.org",
+    "ACCESS_TEAM_DOMAIN": "https://cougz.cloudflareaccess.com",
+    // AUD of the Access app "PQ readiness check" (@cloudflare.com, @seiffert.me, @s.seiffert.me, Cloudflare login). Empty means the Worker refuses every request.
+    "ACCESS_AUD": "c75d4fa71f4742a2beac2fe00a56d488394ccb0dc3c03856cea5f50b8ad2c4e7",
+    "REPORT_DAYS": "30"
+  }
+  // Secret: SESSION_KEY (32 random bytes, base64), set with `wrangler secret put SESSION_KEY`.
+}
