@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PQ readiness assessment, end to end from the command line. Runs the same code as the Worker at
-// https://pq-readiness.cloudemo.org: the same collector on the same MCP server, the same rules,
+// your hosted Worker: the same collector on the same MCP server, the same rules,
 // the same renderer. Node 18 or later, no packages.
 //
 //   node scripts/assess.mjs login                          sign in with Cloudflare (read scopes only)

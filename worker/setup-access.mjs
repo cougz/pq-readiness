@@ -1,4 +1,4 @@
-// Creates or updates the Cloudflare Access app in front of pq-readiness.cloudemo.org and writes its
+// Creates or updates the Cloudflare Access app in front of your Worker hostname and writes its
 // team domain and AUD into wrangler.jsonc. Idempotent. Uses the Cloudflare CLI (`cf auth login`), whose
 // OAuth login carries the Access scopes that the wrangler login lacks. No API token needed.
 // Login methods: `cloudflare` is the Cloudflare login (dashboard account) identity provider, `onetimepin` the email PIN.
@@ -8,13 +8,15 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-const ACCOUNT = '9c0e55ad8906a05169a1259400c71e5b';
-const HOST = 'pq-readiness.cloudemo.org';
+const ACCOUNT = opt('account', process.env.CLOUDFLARE_ACCOUNT_ID || '');
+if (!ACCOUNT) { console.error('--account <32-hex-id> or CLOUDFLARE_ACCOUNT_ID is required'); process.exit(1); }
+const HOST = opt('host', '');
+if (!HOST) { console.error('--host <hostname> is required'); process.exit(1); }
 const APP_NAME = 'PQ readiness check';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
-const domains = opt('domains', 'cloudflare.com').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const domains = opt('domains', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const idpTypes = opt('idps', 'cloudflare').split(',').map((s) => s.trim()).filter(Boolean);
 const emails = opt('emails', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 

@@ -1,5 +1,5 @@
 /* Cloudflare Wrapped scene kit — base tokens, deck shell and scene layouts.
-   Design tokens and deck shell follow wrapped.cfdata.org (Round Three). */
+   Design tokens and deck shell follow Cloudflare Wrapped (Round Three). */
 :root{
   --r2-sans:Inter,"Inter Variable",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --r2-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;

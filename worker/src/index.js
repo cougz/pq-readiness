@@ -1,4 +1,4 @@
-// pq-readiness.cloudemo.org: the PQ readiness assessment as a service. Same pipeline as scripts/assess.mjs.
+// PQ readiness assessment as a service. Same pipeline as scripts/assess.mjs.
 // Cloudflare Access gates the site; the customer account is connected with Cloudflare sign-in (MCP OAuth)
 // or a pasted read-only API token, and both reach the same MCP `execute` path.
 import { verifyAccessJwt } from './access.js';
@@ -55,7 +55,7 @@ async function dcrClient(env) {
   const redirectUri = env.PUBLIC_URL + '/auth/cloudflare/callback';
   const cached = await env.KV.get('dcr:' + redirectUri, 'json');
   if (cached && cached.clientId) return cached;
-  const c = await registerClient({ redirectUri, clientName: 'PQ readiness check (pq-readiness.cloudemo.org)' });
+  const c = await registerClient({ redirectUri, clientName: 'PQ readiness check' });
   await env.KV.put('dcr:' + redirectUri, JSON.stringify(c));
   return c;
 }

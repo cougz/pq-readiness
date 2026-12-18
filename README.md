@@ -2,10 +2,8 @@
 
 Read-only post-quantum readiness assessment for Cloudflare accounts and zones. The same collection, deterministic rules engine, optional Workers AI summary, and visual report renderer run in two places:
 
-- **Hosted Worker:** https://pq-readiness.cloudemo.org (Cloudflare Access gated; sign in with Cloudflare OAuth or a read-only API token).
 - **CLI:** `scripts/assess.mjs` and `scripts/render-report.mjs` (Node 18+, zero npm runtime dependencies).
-
-The agent playbook lives in `my-skills/pqc-readiness-assessment/SKILL.md`.
+- **Cloudflare Worker (`worker/`):** self-hosted web app behind Cloudflare Access; visitors sign in with Cloudflare OAuth (read scopes only) or paste a read-only API token.
 
 ## Quick start (CLI)
 
@@ -17,20 +15,36 @@ node scripts/assess.mjs run reports/2026-12-17-example --account <32-hex-account
 
 Outputs in `reports/<assessment>/` (git-ignored):
 
-- `collection.json` and `collect-*.json` — raw read-only collector output from `mcp.cloudflare.com`
+- `collection.json` and `collect-*.json` — raw read-only collector output from `https://mcp.cloudflare.com/mcp`
 - `report.json` — deterministic evaluation from `scripts/lib/evaluate.mjs`
-- `report.html` — self-contained interactive report (3D OSI stack, score gauge, traffic bars, filterable findings, action plan, coverage, one-pager/PDF export, Markdown copy for agents)
+- `report.html` — self-contained interactive report (3D OSI stack, score gauge, traffic bars, filterable findings, action plan, coverage, one-pager/PDF export, Markdown copy)
 - `report.md` — clean Markdown export
 
-## Worker (`worker/`)
+## Self-deploy the Worker
 
-```bash
-cd worker
-npm install
-npx wrangler deploy
-```
+1. Install Wrangler and dependencies:
+   ```bash
+   cd worker
+   npm install
+   ```
+2. Create the KV namespace and R2 bucket (with a 30-day expiry lifecycle rule):
+   ```bash
+   npx wrangler kv namespace create pq-readiness
+   npx wrangler r2 bucket create pq-readiness-reports
+   npx wrangler r2 bucket lifecycle add pq-readiness-reports expire-30d u/ --expire-days 30 --force
+   ```
+3. Update `worker/wrangler.jsonc` with your `account_id`, KV namespace `id`, custom domain `pattern`, `PUBLIC_URL`, `ACCESS_TEAM_DOMAIN`, and `ACCESS_AUD`.
+4. Set the session encryption secret and deploy:
+   ```bash
+   openssl rand -base64 32 | tr -d '\n' | npx wrangler secret put SESSION_KEY
+   npx wrangler deploy
+   ```
+5. Optionally configure a Cloudflare Access application in front of your hostname using `cf` CLI:
+   ```bash
+   node worker/setup-access.mjs --account <account-id> --host <hostname> --domains example.com --idps onetimepin
+   ```
 
-See [`references/setup.md`](references/setup.md) for Access configuration (`worker/setup-access.mjs`), MCP read scopes, and token permissions.
+See [`references/setup.md`](references/setup.md) for MCP read scopes and least-privilege API token permissions.
 
 ## Repository layout
 
