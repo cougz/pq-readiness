@@ -434,7 +434,8 @@ export function evaluate(collection, opts = {}) {
   const sniTest = (d) => otherTests.find((o) => o.sni === d.name);
   const otherZoneOpen = (z) => Math.max(0, cnt(z, 'otherZone') - otherZoneRecords.filter((d) => d.zone === z.name && (sniTest(d) || pqHosts.some((h) => h.zone === z.name && belongsTo(d, h.host)))).length);
   const privateOpen = (z) => Math.max(0, cnt(z, 'privateIp') - privateRecords.filter((d) => d.zone === z.name && sniTest(d)).length);
-  const hasOtherPath = (z) => lbs.includes(z) || spec.includes(z) || originRules.includes(z) || chOrigins.includes(z) || otherZoneOpen(z) > 0 || privateOpen(z) > 0;
+  const pageOrigins = zones.filter((z) => arr(z.pageRuleOrigins).length);
+  const hasOtherPath = (z) => lbs.includes(z) || pageOrigins.includes(z) || spec.includes(z) || originRules.includes(z) || chOrigins.includes(z) || otherZoneOpen(z) > 0 || privateOpen(z) > 0;
 
   // Worker destinations. The analytics name the hosts that each script called in the last 7 days.
   const W = acct.workers && typeof acct.workers === 'object' ? acct.workers : {};
@@ -443,7 +444,8 @@ export function evaluate(collection, opts = {}) {
   // A call to a listed proxied hostname of these zones goes to a record that O3 already covers. A wildcard match isn't enough,
   // because a DNS-only record, a delegated subdomain or a record that isn't listed can answer instead.
   const callsOf = (scripts) => uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || !proxiedNames.includes(h)).map((host) => {
-    const own = otherTests.filter((o) => o.addr === host && o.sni === host && o.port === 443), radarSays = (W.tests || {})[host];
+    // The Cloudflare edge always offers X25519MLKEM768, so a failed test didn't reach it and counts.
+    const own = [...otherTests, ...edgeTests.filter((o) => o.result === 'FAIL')].filter((o) => o.addr === host && o.sni === host && o.port === 443), radarSays = (W.tests || {})[host];
     return { host, state: own.some((o) => o.result === 'FAIL') ? 'fail' : own.length || radarSays === 'pass' ? 'pass' : radarSays === 'fail' ? 'fail' : 'open', unread: !own.length && unread(radarSays) };
   });
   const workerInfo = new Map(workerZones.map((z) => {
@@ -457,7 +459,7 @@ export function evaluate(collection, opts = {}) {
   // The statement that the supplied tests cover every target closes the Workers without traffic. It closes no known host and no failed read.
   const workerOpen = (z) => workerInfo.has(z) && (workerHosts(z, 'open').length > 0 || workerInfo.get(z).unread || (!complete && workerInfo.get(z).silent.length > 0));
   // Scripts without a route or custom domain, for example behind a service binding. Another Worker may call them.
-  const linked = uniq([...[...workerInfo.values()].flatMap((w) => w.scripts), ...(wDomains || []).map((x) => x[1])]);
+  const linked = uniq([...workerInfo.values()].flatMap((w) => w.scripts));
   const loose = wCalls ? callsOf(uniq(wCalls.map((x) => x[0])).filter((x) => !linked.includes(x))) : [];
   const looseHosts = (state) => loose.filter((h) => h.state === state).map((h) => h.host);
   const workerTargets = (z) => workerOpen(z) || (workerInfo.has(z) && workerInfo.get(z).hosts.length > 0);
@@ -586,9 +588,18 @@ export function evaluate(collection, opts = {}) {
   // O3 measured origin groups
   const bad = (h) => ['direct', 'otherZone'].includes(h.cls);
   const noneDirect = originHosts.filter((h) => h.group === 'NONE' && bad(h));
-  const classicalHosts = originHosts.filter((h) => h.group !== 'NONE' && !isPQ(h.group) && !isDraftGroup(h.group) && (bad(h) || h.cls === 'notInDns'));
-  const draftHosts = originHosts.filter((h) => isDraftGroup(h.group) && (bad(h) || h.cls === 'notInDns'));
-  const noneUnknown = originHosts.filter((h) => h.group === 'NONE' && h.cls === 'notInDns');
+  // A named group proves a TLS connection to an origin, whatever the DNS record says. The zone totals also show groups
+  // of hosts that the cut host list doesn't name.
+  const isNamed = (g) => !['NONE', 'UNK', '(empty)', ''].includes(g) && !isPQ(g);
+  const listedGroup = (z, g) => originHosts.some((h) => h.zone === z.name && h.group === g);
+  const unlistedHost = (z, g, n) => ({ zone: z.name, host: `${z.name} (${t('host not listed', 'Host nicht gelistet')})`, group: g, n, cls: 'unlisted' });
+  const measuredZones = zones.filter((z) => z.analytics && !z.analytics.error);
+  const unlistedGroups = measuredZones.flatMap((z) => parseGroups(z.analytics.originGroups).filter((x) => isNamed(x.g) && !listedGroup(z, x.g)).map((x) => unlistedHost(z, x.g, x.n)));
+  const withGroup = [...originHosts.filter((h) => isNamed(h.group)), ...unlistedGroups];
+  const classicalHosts = withGroup.filter((h) => !isDraftGroup(h.group));
+  const draftHosts = withGroup.filter((h) => isDraftGroup(h.group));
+  const unlistedNone = measuredZones.filter((z) => z.analytics.originNoneOpen === true).map((z) => unlistedHost(z, 'NONE', 0));
+  const noneUnknown = [...originHosts.filter((h) => h.group === 'NONE' && h.cls === 'notInDns'), ...unlistedNone];
   const noneExpected = originHosts.filter((h) => h.group === 'NONE' && ['tunnel', 'cloudflareProduct', 'originless', 'privateIp'].includes(h.cls));
   const noneTotal = sum(zones.flatMap((z) => parseGroups(z.analytics && z.analytics.originGroups).filter((g) => g.g === 'NONE').map((g) => g.n)));
   if (noneDirect.length) add({ area: 3, id: 'O3', status: 'Red', finding: {
@@ -600,7 +611,7 @@ export function evaluate(collection, opts = {}) {
     action: { tier: 'week', text: t(`Move ${list(noneDirect.slice(0, 4).map((h) => h.host))} to TLS 1.3 or behind Tunnel.`, `Stellen Sie ${list(noneDirect.slice(0, 4).map((h) => h.host))} auf TLS 1.3 um oder legen Sie sie hinter Tunnel.`) } } });
   if (classicalHosts.length || noneUnknown.length) {
     const hs = [...classicalHosts, ...noneUnknown];
-    add({ area: 3, id: noneDirect.length ? 'O3b' : 'O3', status: 'Amber', finding: {
+    add({ area: 3, id: noneDirect.length ? 'O3b' : 'O3', status: 'Amber', ...(unlistedNone.length ? { open: true, worst: 'Red' } : {}), finding: {
       evidence: 'Measured', zones: uniq(hs.map((h) => h.zone)),
       finding: t(`${list(hs.slice(0, 6).map((h) => `${h.host} (${h.group})`))} reached the origin with classical or unknown key agreement.`, `${list(hs.slice(0, 6).map((h) => `${h.host} (${h.group})`))} erreichten den Origin mit klassischem oder unbekanntem Schlüsselaustausch.`),
       why: t('The origin or a device in front of it doesn\'t negotiate X25519MLKEM768, or Automatic key exchange is off.', 'Der Origin oder ein Gerät davor handelt X25519MLKEM768 nicht aus, oder Automatic Key Exchange ist aus.'),
@@ -724,6 +735,7 @@ export function evaluate(collection, opts = {}) {
   if (lbs.length) parts.push(t(`${nf(sum(lbs.map((z) => z.loadBalancers.length)))} load balancers send traffic to pool endpoints`, `${nf(sum(lbs.map((z) => z.loadBalancers.length)))} Load Balancer leiten Verkehr an Pool-Endpunkte`));
   if (spec.length) parts.push(t(`${nf(sum(spec.map((z) => z.spectrum.length)))} Spectrum applications forward traffic`, `${nf(sum(spec.map((z) => z.spectrum.length)))} Spectrum-Anwendungen leiten Verkehr weiter`));
   if (originRules.length) parts.push(t(`Origin Rules on ${zn(originRules)} change the origin, port or SNI`, `Origin Rules auf ${zn(originRules)} ändern Origin, Port oder SNI`));
+  if (pageOrigins.length) parts.push(t(`Page Rules on ${zn(pageOrigins)} change the origin or the host name`, `Page Rules auf ${zn(pageOrigins)} ändern den Origin oder den Hostnamen`));
   if (chOrigins.length) parts.push(t('custom hostnames use their own origin servers', 'Custom Hostnames nutzen eigene Origin-Server'));
   const otherOpen = sum(dnsZones.map(otherZoneOpen));
   if (otherOpen) parts.push(t(`${nf(otherOpen)} ${otherOpen === 1 ? 'record points to an origin' : 'records point to origins'} in another zone`, `${nf(otherOpen)} ${otherOpen === 1 ? 'Eintrag zeigt auf einen Origin' : 'Einträge zeigen auf Origins'} in einer anderen Zone`));
@@ -782,7 +794,7 @@ export function evaluate(collection, opts = {}) {
   gapIf(3, 'Automatic key exchange', 'Automatic Key Exchange', 'Zone Settings Read', (z) => hasTargets(z) && typeof z.autoOriginKex !== 'boolean');
   gapIf(3, 'the compliance mode', 'den Compliance-Modus', 'Zone Settings Read', (z) => hasTargets(z) && !Array.isArray(z.originComplianceModes));
   gapIf(3, 'the origin key exchange groups', 'die Gruppen zum Origin', 'Analytics Read', (z) => hasTargets(z) && !!z.analytics.error);
-  gapIf(3, 'the rules that override the encryption mode', 'die Regeln zum Verschlüsselungsmodus', 'Config Settings Read', (z) => hasTargets(z) && (unread(z.pageRuleTlsOverrides) || unread(phase(z, 'http_config_settings'))));
+  gapIf(3, 'the rules that override the encryption mode', 'die Regeln zum Verschlüsselungsmodus', 'Config Settings Read', (z) => unread(z.pageRuleTlsOverrides) || (hasTargets(z) && unread(phase(z, 'http_config_settings'))));
   // The statement about the tests doesn't replace a failed read, because the read can show a problem.
   gapIf(3, 'the load balancers', 'die Load Balancer', 'Load Balancers Read', (z) => unread(z.loadBalancers));
   gapIf(3, 'the Spectrum applications', 'die Spectrum-Anwendungen', 'Zone Settings Read', (z) => unread(z.spectrum));

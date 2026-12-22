@@ -278,7 +278,7 @@ Cloudflare manages the Gateway CA. It uses ECDSAWithSHA256 and is valid until 30
 
 A partner engineer ran the collector through the Cloudflare API MCP server.
 
-The collector `scripts/collect.js`, version 2026-12-22c, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.
+The collector `scripts/collect.js`, version 2026-12-22d, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.
 
 Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 12 busiest proxied hostnames.
 

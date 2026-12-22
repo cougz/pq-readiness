@@ -37,7 +37,7 @@ async function collect(over = {}) {
       if (/workersInvocationsAdaptive/.test(body.query)) return { result: null, data: { viewer: { accounts: [over.workers || { active: [], calls: [] }] } } };
       const zones = [/legacy:http/.test(body.query)
         ? { legacy: [group(6, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'block', botManagementDecision: 'automated' }), group(3, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'unknown', botManagementDecision: 'likely_automated' }), group(1, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'unknown', botManagementDecision: 'likely_human' })], draft: [] }
-        : { client: [group(90, { clientTlsKeyExchangeGroup: 'X25519MLKEM768', clientSslProtocol: 'TLSv1.3' }), group(10, { clientTlsKeyExchangeGroup: 'NONE', clientSslProtocol: 'TLSv1.2' })], origin: [group(100, { originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })],
+        : { client: [group(90, { clientTlsKeyExchangeGroup: 'X25519MLKEM768', clientSslProtocol: 'TLSv1.3' }), group(10, { clientTlsKeyExchangeGroup: 'NONE', clientSslProtocol: 'TLSv1.2' })], origin: over.origin || [group(100, { originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })],
           originHosts: over.originHosts || [group(100, { clientRequestHTTPHost: 'www.example.com', originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })], legacyHosts: [group(10, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2' })], topHosts: [] }];
       return { result: null, data: { viewer: { zones } } };
     }
@@ -161,4 +161,20 @@ test('a host outside the zones that is dropped from a long list always passed', 
 test('a CNAME that a wildcard answers leads to the record of the wildcard', async () => {
   const { c } = await collect({ [P + '/dns_records']: [{ name: 'www.example.com', type: 'CNAME', content: 'foo.example.com', proxied: true }, { name: '*.example.com', type: 'CNAME', content: 'x.cfargotunnel.com', proxied: true }] });
   assert.deepEqual([c.zones[0].dns.directOrigins, c.zones[0].dns.counts, c.zones[0].dns.cloudflareNames], [[], { tunnel: 2 }, ['www.example.com', '*.example.com']]);
+});
+
+test('proxied underscore names, Page Rule origins and empty analytics are not lost', async () => {
+  const { c } = await collect({ workers: { active: [], calls: null },
+    [P + '/dns_records']: [{ name: '_api.example.com', type: 'A', content: '20.50.2.9', proxied: true }, { name: '_acme-challenge.example.com', type: 'CNAME', content: 'x.example.net', proxied: false }],
+    [P + '/pagerules']: [{ status: 'active', targets: [{ constraint: { value: 'www.example.com/*' } }], actions: [{ id: 'resolve_override', value: 'old.example.net' }] }] });
+  assert.deepEqual(c.zones[0].dns.directOrigins, ['_api.example.com A 20.50.2.9']);
+  assert.equal(c.zones[0].dns.dnsOnlyWebCount, 0);
+  assert.deepEqual(c.zones[0].pageRuleOrigins, ['www.example.com/*']);
+  assert.equal(c.accountLevel.workers.calls, 'ERROR GraphQL');
+});
+
+test('hosts without TLS beyond the query limit are flagged', async () => {
+  const hosts = (n) => [...Array(n)].map((_, i) => group(1, { clientRequestHTTPHost: `h${i}.example.com`, originTlsKeyExchangeGroup: 'X25519MLKEM768' }));
+  const flag = async (n) => (await collect({ originHosts: hosts(n), origin: [group(500, { originTlsKeyExchangeGroup: 'X25519MLKEM768' }), group(9, { originTlsKeyExchangeGroup: 'NONE' })] })).c.zones[0].analytics.originNoneOpen;
+  assert.deepEqual([await flag(500), await flag(10)], [true, false]);
 });

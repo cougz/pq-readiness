@@ -20,7 +20,7 @@ export const zone = (over = {}) => merge({
   hostnameTlsOverrides: { minTls: [], ciphers: [] },
   dns: { total: 3, partial: false, proxiedWeb: 1, counts: { direct: 1 }, directOrigins: ['www.example.com A 20.50.2.1'], otherZone: [], privateIp: [], cloudflareNames: [], dnsOnlyWebCount: 0, dnsOnlyWeb: [] },
   rules: { http_config_settings: 'none', http_request_origin: 'none', http_request_firewall_custom: 'none', http_request_late_transform: 'none', http_request_transform: 'none' },
-  pageRuleTlsOverrides: [], loadBalancers: [], spectrum: [], workerRoutes: 0, workerScripts: [],
+  pageRuleTlsOverrides: [], pageRuleOrigins: [], loadBalancers: [], spectrum: [], workerRoutes: 0, workerScripts: [],
   logpush: [{ name: 'siem', dataset: 'http_requests', enabled: true, tlsFields: ['ClientTLSKeyExchangeGroup', 'OriginTLSKeyExchangeGroup'], fieldsKnown: true }],
   analytics: { hours: 24, visitorTlsRequests: 1000, visitorPqShare: 90, visitorDraftKyberRequests: 0, visitorTls12OrOlderShare: 0, visitorGroups: ['X25519MLKEM768/TLSv1.3:900', 'X25519/TLSv1.3:100'],
     originGroups: ['X25519MLKEM768:800', 'UNK:200'], originPqHosts: ['www.example.com'], originClassicalHosts: [], originDraftHosts: [], originNoneHosts: [], legacyTlsHosts: [], originHostsCut: false },

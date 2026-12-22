@@ -148,8 +148,8 @@ test('F8, F10: Worker destinations are judged by their test', () => {
   assert.deepEqual(o6(worker('fail', { domains: ['example.com app', 'example.com quiet'] })), ['Amber', 'Unverified', 'Amber']);
   assert.deepEqual(o6(worker('untested'), {}, { originTests: [originTest('PASS', { target: 'api.partner.example:443', sni: 'api.partner.example' })] }), ['Green', undefined, 'Green']);
   assert.equal(statusOf(run(collection([zone({ dns: WORKER, originComplianceModes: ['pqh'] })], worker('fail'))), 'O4'), 'Red');
-  // Another zone's Worker doesn't count, and a route maps a script as well.
-  assert.deepEqual(o6(worker('fail', { domains: ['other.example app'] })), [undefined, undefined, 'Green']);
+  // A Worker on a zone outside the assessment counts like one without a route, and a route maps a script as well.
+  assert.equal(o6(worker('fail', { domains: ['other.example app'] }))[0], 'Amber');
   assert.equal(o6(worker('fail', { domains: [] }), { workerRoutes: 1, workerScripts: ['app'] })[0], 'Amber');
 });
 
@@ -655,4 +655,36 @@ test('a DNS-only wildcard is no proof while the list of proxied names is cut', (
   const originTests = [originTest('PASS', { target: 't9.example.com:443' })];
   assert.equal(statusOf(run(c(120), { originTests }), 'O3u'), 'Unverified');
   assert.equal(statusOf(run(c(1), { originTests }), 'O3u'), undefined);
+});
+
+test('measured classical origin traffic counts on every DNS class and without a listed host', () => {
+  for (const pqh of [false, true]) {
+    const get = (analytics, dns) => run(collection([zone({ analytics, dns, originComplianceModes: pqh ? ['pqh'] : [] })]));
+    for (const cls of ['direct', 'otherZone', 'originless', 'tunnel', 'cloudflareProduct', 'privateIp', 'notInDns']) for (const group of ['X25519', 'P-256', 'X25519Kyber768Draft00']) {
+      const R = get({ originGroups: [`${group}:500`, 'X25519MLKEM768:800'], [/Kyber/.test(group) ? 'originDraftHosts' : 'originClassicalHosts']: [`app.example.com ${group} 500 [${cls}]`] });
+      assert.equal(areaOf(R, 3), pqh && !/Kyber/.test(group) ? 'Red' : 'Amber', `${cls} ${group}`);
+      const cut = get({ originGroups: [`${group}:40`, 'X25519MLKEM768:800'], originHostsCut: true });
+      assert.equal(areaOf(cut, 3), areaOf(R, 3), `${group} only in the totals`);
+      assert.match(JSON.stringify(cut.findings), /example\.com \(host not listed\)/);
+    }
+    assert.equal(areaOf(get({ originGroups: ['X25519MLKEM768:800', 'UNK:5', '(empty):2', 'NONE:5'] }), 3), 'Green');
+    assert.equal(areaOf(get({ originNoneOpen: true }), 3), 'Amber');
+  }
+});
+
+test('Page Rules that change the origin need a test of their target', () => {
+  const R = run(collection([zone({ pageRuleOrigins: ['www.example.com/*'] })]));
+  assert.equal(statusOf(R, 'O6p'), 'Unverified');
+  assert.notEqual(R.facts.label, 'Ready');
+});
+
+test('a Worker with a custom domain on a zone outside the assessment stays visible', () => {
+  const R = run(collection([zone()], worker('fail', { domains: ['other.example app'] })));
+  assert.equal(statusOf(R, 'O6'), 'Amber');
+});
+
+test('a failed own test of a delegated host counts', () => {
+  const dns = { counts: { direct: 1, tunnel: 1, originless: 1 }, cloudflareNames: ['*.example.com', 'app.example.com'] };
+  const c = collection([zone({ dns })], worker('pass', { calls: ['app api.dev.example.com'], tests: { 'api.dev.example.com': 'pass' } }));
+  assert.equal(statusOf(run(c, { originTests: [originTest('FAIL', { target: 'api.dev.example.com:443', sni: 'api.dev.example.com' })] }), 'O6'), 'Amber');
 });

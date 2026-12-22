@@ -89,7 +89,7 @@ async () => {
   };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22c", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22d", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -201,7 +201,7 @@ async () => {
       const dns = await pageAll(P + "/dns_records", { per_page: 500 }, 40);
       if (dns.ok) {
         const recs = dns.result;
-        const web = recs.filter((d) => ["A", "AAAA", "CNAME"].includes(d.type) && !SKIP_DNS.test(d.name));
+        const web = recs.filter((d) => ["A", "AAAA", "CNAME"].includes(d.type) && (d.proxied || !SKIP_DNS.test(d.name)));
         const proxied = web.filter((d) => d.proxied);
         // A CNAME to another proxied record of the zone leads to the origin of that record.
         const byName = Object.fromEntries(proxied.map((d) => [d.name, d]));
@@ -250,6 +250,9 @@ async () => {
       const pr = await get(P + "/pagerules");
       Z.pageRuleTlsOverrides = val(pr, (r) => r.filter((p) => p.status !== "disabled" && (p.actions || []).some((a) => ["ssl", "always_use_https", "automatic_https_rewrites"].includes(a.id))).map((p) => ((p.targets && p.targets[0] && p.targets[0].constraint && p.targets[0].constraint.value) || "?") + " " + p.actions.map((a) => a.id + "=" + JSON.stringify(a.value)).join(" ")));
 
+      // Page Rules that send requests to another origin or with another host name than the DNS record says.
+      Z.pageRuleOrigins = val(pr, (r) => r.filter((p) => p.status !== "disabled" && (p.actions || []).some((a) => ["resolve_override", "host_header_override"].includes(a.id))).map((p) => (p.targets && p.targets[0] && p.targets[0].constraint && p.targets[0].constraint.value) || "?"));
+
       // Other origin paths and logging
       const [lbs, spectrum, lp, wr] = await Promise.all([get(P + "/load_balancers"), get(P + "/spectrum/apps"), get(P + "/logpush/jobs"), get(P + "/workers/routes")]);
       Z.loadBalancers = val(lbs, (r) => r.map((l) => l.name).slice(0, 20));
@@ -267,7 +270,7 @@ async () => {
       const gq = await call("POST", "/graphql", null, { query: GQL, variables: { z: id, s: start.toISOString(), e: end.toISOString() } });
       const data = gq.ok ? gqlData(gq.raw) : null;
       const gErr = gq.ok && gq.raw && (gq.raw.errors || (gq.raw.result && gq.raw.result.errors));
-      if (data && data.viewer && data.viewer.zones && data.viewer.zones[0]) {
+      if (data && data.viewer && data.viewer.zones && data.viewer.zones[0] && Array.isArray(data.viewer.zones[0].origin) && Array.isArray(data.viewer.zones[0].originHosts)) {
         const d = data.viewer.zones[0];
         const cl = (d.client || []).map((g) => ({ g: g.dimensions.clientTlsKeyExchangeGroup || "(empty)", p: g.dimensions.clientSslProtocol, n: g.count }));
         const tlsReq = cl.filter((x) => x.p && x.p !== "none");
@@ -295,6 +298,9 @@ async () => {
         };
         const wild = [...new Set(oh.map((h) => h.host))].map((h) => [h, recordOf(h)]).filter(([, w]) => w && w[0] === "*" && ["direct", "otherZone"].includes(hostClass[w]));
         Z.analytics.wildcardHosts = wild.slice(0, 40).map(([h, w]) => h + " " + w);
+        // More hosts without TLS than the query returns. Which record they belong to is unknown.
+        const noneSum = (xs, g) => xs.filter(g).reduce((a, x) => a + (x.count ?? x.n), 0);
+        Z.analytics.originNoneOpen = oh.length >= 500 && noneSum(d.origin || [], (x) => x.dimensions.originTlsKeyExchangeGroup === "NONE") > noneSum(oh, (x) => x.g === "NONE");
         Z.analytics.originHostsCut = hostsCut || pqHosts.length > 40;
         if (sum((x) => /TLSv1(\.[012])?$/.test(x.p) || isDraft(x.g))) {
           const ask = async (bots) => {
@@ -363,7 +369,7 @@ async () => {
     const wData = wq.ok ? gqlData(wq.raw) : null;
     const wa = wData && wData.viewer && wData.viewer.accounts && wData.viewer.accounts[0];
     const W = { domains: val(wDom, (r) => [...new Set(r.map((d) => d.zone_name + " " + d.service))]) };
-    if (wa) {
+    if (wa && Array.isArray(wa.active) && Array.isArray(wa.calls)) {
       const uniq = (xs) => [...new Set(xs)];
       W.active = uniq((wa.active || []).map((g) => g.dimensions.scriptName).filter((n) => n && n !== "__unknown__"));
       W.calls = uniq((wa.calls || []).map((g) => g.dimensions.scriptName + " " + String(g.dimensions.hostname).toLowerCase()));
