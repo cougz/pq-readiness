@@ -5,7 +5,7 @@
 // A status follows from evidence. A check without evidence is Unverified, never Green and never left out.
 
 import { computeScore, areaResult, areaPoints, areaOfId as areaOf, RANK, RULES_VERSION } from './score.mjs';
-import { readEvidence, parseOriginTest, parseIpsecProof, latestTests } from './evidence.mjs';
+import { mergeEvidence, parseOriginTest, parseIpsecProof, latestTests } from './evidence.mjs';
 
 export { RULES_VERSION, parseOriginTest };
 const DEADLINE_MANAGED = '2027-01-15';
@@ -51,6 +51,7 @@ const parseGroups = (xs) => arr(xs).map((s) => { const i = s.lastIndexOf(':'); r
 const cipherIsStaticRsa = (c) => !/ECDHE|^AEAD-|^TLS_/i.test(c);
 const hostOf = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
 const covers = (record, h) => { const a = hostOf(record), b = hostOf(h); return a === b || (a.startsWith('*.') && b.endsWith(a.slice(1))); };
+const CF_TARGET = /(^|\.)(cdn\.cloudflare\.net|cfargotunnel\.com|workers\.dev|pages\.dev|r2\.dev|r2\.cloudflarestorage\.com|cloudflare\.com|cloudflareaccess\.com)$/i;
 const more = (xs, n) => (xs.length > n ? xs.slice(0, n) : xs);
 
 // ---------- the engine ----------
@@ -68,7 +69,7 @@ export function evaluate(collection, opts = {}) {
   const checks = []; // {area, id, status, worst?, finding?, inPlace?, action?}; worst is what an Unverified check can hide
   const coverage = [];
   const add = (c) => { checks.push(c); return c; };
-  const evidence = readEvidence(opts.originTests || opts.ipsecProofs || opts.originTestsComplete ? opts : collection.evidence);
+  const evidence = mergeEvidence(collection.evidence, opts);
   // "a, b and 3 more"
   const some = (xs, n = 6) => (xs.length > n ? list([...more(xs, n), t(`${nf(xs.length - n)} more`, `${nf(xs.length - n)} weitere`)]) : list(xs));
 
@@ -90,7 +91,7 @@ export function evaluate(collection, opts = {}) {
     if (!g.length) return;
     const perms = uniq(g.map((x) => x.permission));
     add({ area, id, status: 'Unverified', worst: 'Red', finding: {
-      evidence: 'Missing', zones: uniq(g.flatMap((x) => x.zones)).map((z) => z.name),
+      evidence: 'Not measured', zones: uniq(g.flatMap((x) => x.zones)).map((z) => z.name),
       finding: t(`The assessment couldn't read ${gapList(g)}.`, `Das Assessment konnte ${gapList(g)} nicht lesen.`),
       why: t('These settings can hold a problem that the report doesn\'t show. The area counts as unverified until they are read.', 'Diese Einstellungen können ein Problem enthalten, das der Bericht nicht zeigt. Der Bereich gilt als nicht belegt, bis sie gelesen sind.'),
       fix: t(`Repeat the assessment with ${list(perms.map((x) => '`' + x + '`'))}.`, `Wiederholen Sie das Assessment mit ${list(perms.map((x) => '`' + x + '`'))}.`),
@@ -169,7 +170,7 @@ export function evaluate(collection, opts = {}) {
   const hostLow = zones.flatMap((z) => arr(z.hostnameTlsOverrides && z.hostnameTlsOverrides.minTls).filter((h) => /=1\.[01]$/.test(h)));
   if (lowMin.length || hostLow.length) add({ area: 1, id: 'V5', status: 'Amber', finding: {
     evidence: 'Configured', zones: lowMin.map((z) => z.name),
-    finding: lowMin.length ? t(`${zn(lowMin)} still accept TLS 1.0 or 1.1.`, `${zn(lowMin)} akzeptieren noch TLS 1.0 oder 1.1.`) : t(`Hostname settings allow TLS 1.0 or 1.1 on ${list(hostLow.map((h) => h.split('=')[0]))}.`, `Hostname-Einstellungen erlauben TLS 1.0 oder 1.1 auf ${list(hostLow.map((h) => h.split('=')[0]))}.`),
+    finding: lowMin.length ? t(`${zn(lowMin)} still ${lowMin.length === 1 ? 'accepts' : 'accept'} TLS 1.0 or 1.1.`, `${zn(lowMin)} ${lowMin.length === 1 ? 'akzeptiert' : 'akzeptieren'} noch TLS 1.0 oder 1.1.`) : t(`Hostname settings allow TLS 1.0 or 1.1 on ${list(hostLow.map((h) => h.split('=')[0]))}.`, `Hostname-Einstellungen erlauben TLS 1.0 oder 1.1 auf ${list(hostLow.map((h) => h.split('=')[0]))}.`),
     why: t('This isn\'t a post-quantum gap. BSI TR-02102-2 recommends only TLS 1.2 and 1.3.', 'Das ist keine Post-Quanten-Lücke. BSI TR-02102-2 empfiehlt nur TLS 1.2 und 1.3.'),
     fix: t('Raise the minimum TLS version to 1.2 under SSL/TLS, Edge Certificates, after you checked the clients in V3.', 'Heben Sie die Mindestversion unter SSL/TLS, Edge-Zertifikate auf 1.2 an, nachdem Sie die Clients aus V3 geprüft haben.'),
     owner: 'customer', service: 'Edge certificate migration', sources: ['S18', 'S22'],
@@ -186,18 +187,25 @@ export function evaluate(collection, opts = {}) {
   const rsaDefault = withSettings.filter((z) => !lacks(z, 'ciphers') && allowsTls12(z) && !arr(z.settings.ciphers).length);
   const rsaHosts = withSettings.flatMap((z) => hostCiphers(z).filter((h) => h.list.some(cipherIsStaticRsa) && hostAllowsTls12(z, h.host)).map((h) => ({ ...h, zone: z.name })));
   const rsaZones = withSettings.filter((z) => rsaCustom.includes(z) || rsaDefault.includes(z) || rsaHosts.some((h) => h.zone === z.name));
-  if (rsaZones.length) add({ area: 1, id: 'V6', status: 'Amber', finding: {
-    evidence: 'Configured', zones: rsaZones.map((z) => z.name),
+  const rsaChosen = rsaZones.filter((z) => rsaCustom.includes(z) || rsaHosts.some((h) => h.zone === z.name));
+  const noForwardSecrecy = t('Static RSA key exchange has no forward secrecy. It affects only clients on TLS 1.2 and doesn\'t change TLS 1.3 key agreement.', 'Statischer RSA-Schlüsselaustausch hat keine Forward Secrecy. Das betrifft nur Clients mit TLS 1.2 und ändert am Schlüsselaustausch mit TLS 1.3 nichts.');
+  const cipherFix = t('Set the cipher suites to Modern or Compatible, which needs Advanced Certificate Manager. Where no client needs TLS 1.2, a minimum TLS version of 1.3 has the same effect.', 'Stellen Sie die Cipher-Suites auf Modern oder Compatible, dafür brauchen Sie Advanced Certificate Manager. Wo kein Client TLS 1.2 braucht, wirkt TLS 1.3 als Mindestversion genauso.');
+  if (rsaChosen.length) add({ area: 1, id: 'V6', status: 'Amber', finding: {
+    evidence: 'Configured', zones: rsaChosen.map((z) => z.name),
     finding: [
-      rsaDefault.length ? t(`${zn(rsaDefault)} ${rsaDefault.length === 1 ? 'uses' : 'use'} Cloudflare's default cipher list, which includes suites with static RSA key exchange for TLS 1.2.`, `${zn(rsaDefault)} ${rsaDefault.length === 1 ? 'nutzt' : 'nutzen'} die Standard-Cipher-Liste von Cloudflare. Sie enthält für TLS 1.2 Suites mit statischem RSA-Schlüsselaustausch.`) : '',
       rsaCustom.length ? t(`The TLS 1.2 cipher list on ${zn(rsaCustom)} includes suites with static RSA key exchange.`, `Die TLS-1.2-Cipher-Liste auf ${zn(rsaCustom)} enthält Suites mit statischem RSA-Schlüsselaustausch.`) : '',
       rsaHosts.length ? t(`Hostname settings add static RSA suites on ${some(rsaHosts.map((h) => h.host))}.`, `Hostname-Einstellungen erlauben statische RSA-Suites auf ${some(rsaHosts.map((h) => h.host))}.`) : '',
     ].filter(Boolean).join(' '),
-    why: t('Static RSA key exchange has no forward secrecy. It affects only clients on TLS 1.2 and doesn\'t change TLS 1.3 key agreement.', 'Statischer RSA-Schlüsselaustausch hat keine Forward Secrecy. Das betrifft nur Clients mit TLS 1.2 und ändert am Schlüsselaustausch mit TLS 1.3 nichts.'),
-    fix: t('Set the cipher suites to Modern or Compatible, which needs Advanced Certificate Manager. Where no client needs TLS 1.2, a minimum TLS version of 1.3 has the same effect.', 'Stellen Sie die Cipher-Suites auf Modern oder Compatible, dafür brauchen Sie Advanced Certificate Manager. Wo kein Client TLS 1.2 braucht, wirkt TLS 1.3 als Mindestversion genauso.'),
+    why: noForwardSecrecy, fix: cipherFix,
     owner: 'customer', service: 'Edge certificate migration', sources: ['S18', 'S27'],
-    action: { tier: 'quarter', text: t(`Remove the static RSA cipher suites on ${zn(rsaZones)}.`, `Entfernen Sie die statischen RSA-Cipher-Suites auf ${zn(rsaZones)}.`) } } });
-  else if (withSettings.some((z) => !lacks(z, 'min_tls_version', 'ciphers'))) add({ area: 1, id: 'V6', status: 'Green' });
+    action: { tier: 'quarter', text: t(`Remove the static RSA cipher suites on ${zn(rsaChosen)}.`, `Entfernen Sie die statischen RSA-Cipher-Suites auf ${zn(rsaChosen)}.`) } } });
+  // The default list is Cloudflare's choice, not a setting that someone made.
+  if (rsaDefault.length) add({ area: 1, id: rsaChosen.length ? 'V6b' : 'V6', status: 'Info', finding: {
+    evidence: 'Configured', zones: rsaDefault.map((z) => z.name),
+    finding: t(`${zn(rsaDefault)} ${rsaDefault.length === 1 ? 'uses' : 'use'} Cloudflare's default cipher list, which includes suites with static RSA key exchange for TLS 1.2.`, `${zn(rsaDefault)} ${rsaDefault.length === 1 ? 'nutzt' : 'nutzen'} die Standard-Cipher-Liste von Cloudflare. Sie enthält für TLS 1.2 Suites mit statischem RSA-Schlüsselaustausch.`),
+    why: noForwardSecrecy, fix: cipherFix,
+    owner: 'customer', service: 'Edge certificate migration', sources: ['S18', 'S27'] } });
+  if (!rsaZones.length && withSettings.some((z) => !lacks(z, 'min_tls_version', 'ciphers'))) add({ area: 1, id: 'V6', status: 'Green' });
   const tlsRead = withSettings.filter((z) => !lacks(z, 'min_tls_version', 'ciphers') && z.hostnameTlsOverrides && !unread(z.hostnameTlsOverrides.minTls) && !unread(z.hostnameTlsOverrides.ciphers));
   if (!lowMin.length && !hostLow.length && tlsRead.length) checks.push({ area: 1, id: 'V5x', status: 'Green', inPlace: !isAll(tlsRead)
     ? t(`${zn(tlsRead)} ${tlsRead.length === 1 ? 'accepts' : 'accept'} no TLS 1.0 or 1.1.`, `${zn(tlsRead)} ${tlsRead.length === 1 ? 'akzeptiert' : 'akzeptieren'} kein TLS 1.0 oder 1.1.`)
@@ -225,7 +233,7 @@ export function evaluate(collection, opts = {}) {
   const edgeUnseen = zones.filter((z) => !radarRefused.includes(z) && ok(z.dns) && z.dns.proxiedWeb > 0 && !arr(z.radar).map(parseRadar).some((x) => !x.skip) && !(withTraffic.includes(z) && z.analytics.visitorPqShare > 0));
   if (radarRefused.length) gap(1, 'the Radar post-quantum test', 'den Post-Quanten-Test von Radar', 'User Details Read', radarRefused);
   if (edgeUnseen.length) add({ area: 1, id: 'V7u', status: 'Unverified', worst: 'Red', finding: {
-    evidence: 'Missing', zones: edgeUnseen.map((z) => z.name),
+    evidence: 'Not measured', zones: edgeUnseen.map((z) => z.name),
     finding: t(`No Radar test and no traffic shows post-quantum key agreement on ${zn(edgeUnseen)}.`, `Weder ein Radar-Test noch gemessener Verkehr zeigt Post-Quanten-Schlüsselaustausch auf ${zn(edgeUnseen)}.`),
     why: t('The settings allow it, but nothing measured confirms it.', 'Die Einstellungen erlauben ihn, aber keine Messung bestätigt ihn.'),
     fix: t('Test one public hostname per zone on the Radar post-quantum page.', 'Testen Sie einen öffentlichen Hostnamen pro Zone auf der Post-Quanten-Seite von Radar.'),
@@ -234,6 +242,7 @@ export function evaluate(collection, opts = {}) {
   gapIf(1, 'the visitor TLS settings', 'die TLS-Einstellungen für Besucher', 'Zone Settings Read', (z) => lacks(z, 'tls_1_3', 'min_tls_version', 'ciphers'));
   gapIf(1, 'the hostname TLS settings', 'die TLS-Einstellungen pro Hostname', 'SSL and Certificates Read', (z) => !z.hostnameTlsOverrides || unread(z.hostnameTlsOverrides.minTls) || unread(z.hostnameTlsOverrides.ciphers));
   gapIf(1, 'the DNS records', 'die DNS-Einträge', 'DNS Read', (z) => unread(z.dns));
+  gapIf(1, 'all DNS records', 'alle DNS-Einträge', 'DNS Read', (z) => ok(z.dns) && z.dns.partial);
   addGaps(1, 'V0', 'PQ readiness assessment');
   // V8 hygiene
   const hstsOff = withSettings.filter((z) => z.settings.hsts === 'off' && (z.dns && ok(z.dns) ? z.dns.proxiedWeb > 0 : true));
@@ -260,15 +269,17 @@ export function evaluate(collection, opts = {}) {
   const insightP256 = ok(acct.securityInsights) ? sum(Object.entries(acct.securityInsights.relevant || {}).filter(([k]) => /tls_ecdsa_p256/.test(k)).map(([, v]) => v)) : 0;
 
   const up256 = uploaded.filter((c) => !c.keyless && c.signature === 'ECDSAWithSHA256');
+  const upGts = up256.some((c) => /google|\bGTS\b/i.test(c.issuer || ''));
   if (up256.length) add({ area: 2, id: 'C1', status: 'Red', dated: true, finding: {
     evidence: 'Inferred', zones: uniq(up256.map((c) => c.zone)),
     finding: t(`${word(up256.length)[0].toUpperCase() + word(up256.length).slice(1)} uploaded ${up256.length === 1 ? 'certificate uses' : 'certificates use'} ECDSAWithSHA256, which points to a P-256 issuing CA. ${up256.length === 1 ? 'It covers' : 'They cover'} ${list(uniq(up256.flatMap((c) => c.hosts || [])).slice(0, 6))}.`,
-      `${up256.length} hochgeladene ${up256.length === 1 ? 'Zertifikat nutzt' : 'Zertifikate nutzen'} ECDSAWithSHA256, was auf eine P-256-CA hindeutet. Sie gelten für ${list(uniq(up256.flatMap((c) => c.hosts || [])).slice(0, 6))}.`),
-    why: t(`Windows distrusts P-256 CA certificates from ${date(DEADLINE_WINDOWS)}, and Chrome, Apple and Edge from ${date(DEADLINE_BROWSERS)}. Cloudflare reissues only the certificates it manages.`, `Windows misstraut P-256-CA-Zertifikaten ab dem ${date(DEADLINE_WINDOWS)}, Chrome, Apple und Edge ab dem ${date(DEADLINE_BROWSERS)}. Cloudflare stellt nur die selbst verwalteten Zertifikate neu aus.`),
+      `${up256.length === 1 ? 'Ein hochgeladenes Zertifikat nutzt' : `${up256.length} hochgeladene Zertifikate nutzen`} ECDSAWithSHA256, was auf eine P-256-CA hindeutet. ${up256.length === 1 ? 'Es gilt' : 'Sie gelten'} für ${list(uniq(up256.flatMap((c) => c.hosts || [])).slice(0, 6))}.`),
+    why: t(`Windows distrusts P-256 CA certificates from ${date(DEADLINE_WINDOWS)}, and Chrome, Apple and Edge from ${date(DEADLINE_BROWSERS)}. Cloudflare reissues only the certificates it manages.`, `Windows misstraut P-256-CA-Zertifikaten ab dem ${date(DEADLINE_WINDOWS)}, Chrome, Apple und Edge ab dem ${date(DEADLINE_BROWSERS)}. Cloudflare stellt nur die selbst verwalteten Zertifikate neu aus.`)
+      + (upGts ? t(' Google Trust Services also plans to revoke its P-256 issuing CAs and asks for replacement as soon as possible.', ' Google Trust Services plant außerdem, seine ausstellenden P-256-CAs zu widerrufen, und bittet um schnellen Ersatz.') : ''),
     fix: t(`Replace each certificate with one from a P-384 or RSA chain, or move to a Cloudflare-managed certificate, before ${date(DEADLINE_WINDOWS)}.`, `Ersetzen Sie jedes Zertifikat vor dem ${date(DEADLINE_WINDOWS)} durch eines aus einer P-384- oder RSA-Kette, oder wechseln Sie zu einem von Cloudflare verwalteten Zertifikat.`),
     confirm: t('Run `scripts/origin-test.sh <hostname> <hostname>`. It prints the key type of every certificate in the chain.', 'Führen Sie `scripts/origin-test.sh <hostname> <hostname>` aus. Es zeigt den Schlüsseltyp jedes Zertifikats der Kette.'),
-    owner: 'customer', service: 'Edge certificate migration', sources: ['S1'],
-    action: { tier: 'week', lead: t(`Replacing them before ${date(DEADLINE_WINDOWS)} is the first step.`, `Der erste Schritt ist, sie vor dem ${date(DEADLINE_WINDOWS)} zu ersetzen.`), text: t(`Replace the ${up256.length} uploaded P-256 chain ${up256.length === 1 ? 'certificate' : 'certificates'} before ${date(DEADLINE_WINDOWS)}.`, `Ersetzen Sie die ${up256.length} hochgeladenen Zertifikate mit P-256-Kette vor dem ${date(DEADLINE_WINDOWS)}.`) } } });
+    owner: 'customer', service: 'Edge certificate migration', sources: upGts ? ['S1', 'S29'] : ['S1'],
+    action: { tier: 'week', lead: t(`Replacing them before ${date(DEADLINE_WINDOWS)} is the first step.`, `Der erste Schritt ist, sie vor dem ${date(DEADLINE_WINDOWS)} zu ersetzen.`), text: t(`Replace the ${up256.length} uploaded P-256 chain ${up256.length === 1 ? 'certificate' : 'certificates'} before ${date(DEADLINE_WINDOWS)}.`, `Ersetzen Sie ${up256.length === 1 ? 'das hochgeladene Zertifikat' : `die ${up256.length} hochgeladenen Zertifikate`} mit P-256-Kette vor dem ${date(DEADLINE_WINDOWS)}.`) } } });
   else if (uploaded.length) add({ area: 2, id: 'C1', status: 'Green', inPlace: t(`The ${uploaded.length} uploaded ${uploaded.length === 1 ? 'certificate uses' : 'certificates use'} a chain that the P-256 distrust doesn't affect.`, `Die ${uploaded.length} hochgeladenen Zertifikate nutzen eine Kette, die das P-256-Misstrauen nicht betrifft.`) });
 
   if (n256) {
@@ -316,8 +327,8 @@ export function evaluate(collection, opts = {}) {
   // need the same permission, so an answer there means that the product isn't in use.
   const chUnsure = chDenied.filter((z) => z.customHostnames === 'NO_PERMISSION_OR_NOT_ENTITLED' && !unread(z.customCerts));
   if (chUnsure.length) coverage.push(t(`Custom hostnames weren't checked on ${zn(chUnsure)}. Other certificate reads worked, so Cloudflare for SaaS probably isn't in use there.`, `Custom Hostnames wurden auf ${zn(chUnsure)} nicht geprüft. Andere Zertifikatsabfragen waren erfolgreich, daher wird Cloudflare for SaaS dort wahrscheinlich nicht genutzt.`));
-  gapIf(2, 'the managed certificates', 'die verwalteten Zertifikate', 'SSL and Certificates Read', (z) => unread(z.edgeCerts));
-  gapIf(2, 'the uploaded certificates', 'die hochgeladenen Zertifikate', 'SSL and Certificates Read', (z) => unread(z.customCerts));
+  gapIf(2, 'the managed certificates', 'die verwalteten Zertifikate', 'SSL and Certificates Read', (z) => unread(z.edgeCerts) || z.edgeCerts.partial);
+  gapIf(2, 'the uploaded certificates', 'die hochgeladenen Zertifikate', 'SSL and Certificates Read', (z) => unread(z.customCerts) || z.customCertsPartial);
   gapIf(2, 'the Keyless SSL certificates', 'die Keyless-SSL-Zertifikate', 'SSL and Certificates Read', (z) => unread(z.keyless));
   gapIf(2, 'the custom hostnames', 'die Custom Hostnames', 'SSL and Certificates Read', (z) => unread(z.customHostnames) && !chUnsure.includes(z));
   addGaps(2, 'C0', 'PQ readiness assessment');
@@ -332,7 +343,7 @@ export function evaluate(collection, opts = {}) {
     const shortRsa = names.filter((k) => /^RSA (\d+)$/.test(k) && +k.slice(4) < 3000);
     const total = sum(mtls.map((z) => z.clientMtlsCerts.count));
     add({ area: 2, id: 'C6', status: 'Info', finding: {
-      evidence: keyed && !keys.unknown ? 'Configured' : 'Missing', zones: mtls.map((z) => z.name),
+      evidence: keyed && !keys.unknown ? 'Configured' : 'Not measured', zones: mtls.map((z) => z.name),
       finding: t(`${zn(mtls)} ${mtls.length === 1 ? 'has' : 'have'} ${nf(total)} active mTLS client ${total === 1 ? 'certificate' : 'certificates'}.`, `${zn(mtls)} ${mtls.length === 1 ? 'hat' : 'haben'} ${nf(total)} ${total === 1 ? 'aktives mTLS-Client-Zertifikat' : 'aktive mTLS-Client-Zertifikate'}.`)
         + (names.length ? t(` The client keys are ${list(names.map((k) => `${k} (${nf(keys[k])})`))}.`, ` Die Client-Schlüssel sind ${list(names.map((k) => `${k} (${nf(keys[k])})`))}.`) : '')
         + (keyed && !keys.unknown ? '' : t(' The data doesn\'t show the key type of every certificate.', ' Die Daten zeigen nicht bei jedem Zertifikat den Schlüsseltyp.')),
@@ -360,25 +371,42 @@ export function evaluate(collection, opts = {}) {
   const workerZones = dnsZones.filter((z) => cnt(z, 'originless') > 0 || (typeof z.workerRoutes === 'number' && z.workerRoutes > 0));
 
   // Origin tests. A test against a proxied hostname reaches the Cloudflare edge, so it says nothing about the origin.
-  const record = (x) => { const [name, , content] = x.split(' '); return { name, content: String(content || '').toLowerCase().replace(/\.$/, '') }; };
+  const record = (x) => { const [name, , content] = x.split(' '); return { name: name.toLowerCase(), content: String(content || '').toLowerCase().replace(/\.$/, '') }; };
   const allTests = latestTests(evidence.originTests.map((o) => parseOriginTest(o.name, o.text)));
-  const directRecords = dnsZones.flatMap((z) => arr(z.dns.directOrigins).map((x) => ({ ...record(x), zone: z.name })));
-  const proxiedNames = dnsZones.flatMap((z) => [...arr(z.dns.directOrigins), ...arr(z.dns.otherZone), ...arr(z.dns.privateIp)].map((x) => record(x).name)).concat(radar.map((x) => x.host));
-  const dnsOnly = dnsZones.flatMap((z) => arr(z.dns.dnsOnlyWeb).map((x) => x.split(' ')[0]));
-  const inZones = (h) => zones.some((z) => h === z.name || h.endsWith('.' + z.name));
+  const listedRecords = dnsZones.flatMap((z) => arr(z.dns.directOrigins).map((x) => ({ ...record(x), zone: z.name })));
+  // Collections before 2026-12-22 list a CNAME to another proxied record with the name of that record.
+  const finalContent = (d) => { let c = d.content; for (let i = 0; i < 8; i++) { const n = listedRecords.find((x) => x.name === c); if (!n || n.content === c) break; c = n.content; } return c; };
+  const directRecords = listedRecords.map((d) => ({ ...d, content: finalContent(d) }));
+  const otherZoneRecords = dnsZones.flatMap((z) => arr(z.dns.otherZone).map((x) => ({ ...record(x), zone: z.name })));
+  const privateRecords = dnsZones.flatMap((z) => arr(z.dns.privateIp).map((x) => ({ ...record(x), zone: z.name })));
+  const proxiedNames = [...directRecords, ...otherZoneRecords, ...privateRecords].map((x) => x.name).concat(radar.map((x) => x.host));
+  const isProxied = (h) => proxiedNames.some((n) => covers(n, h));
+  const dnsOnly = dnsZones.flatMap((z) => arr(z.dns.dnsOnlyWeb).map((x) => x.split(' ')).filter((x) => !CF_TARGET.test(hostOf(x[2])) && !proxiedNames.includes(hostOf(x[2]))).map((x) => x[0].toLowerCase()));
+  const zoneOf = (h) => zones.filter((z) => h === z.name || h.endsWith('.' + z.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  const inZones = (h) => !!zoneOf(h);
   const isRecordContent = (o) => directRecords.some((d) => d.content === o.addr);
-  const isEdgeTest = (o) => !isRecordContent(o) && (proxiedNames.some((n) => covers(n, o.addr)) || (inZones(o.addr) && !dnsOnly.includes(o.addr)));
+  const isEdgeTest = (o) => CF_TARGET.test(o.addr) || (!dnsOnly.includes(o.addr) && (isProxied(o.addr) || (inZones(o.addr) && !isRecordContent(o))));
   const edgeTests = allTests.filter(isEdgeTest);
   const tests = allTests.filter((o) => !isEdgeTest(o) && ['PASS', 'FAIL'].includes(o.result));
-  const testsOf = (d) => tests.filter((o) => o.addr === d.content && covers(d.name, o.sni));
+  const unusableTests = allTests.filter((o) => !['PASS', 'FAIL'].includes(o.result));
+  // The statement that the tests cover every target counts only if there are tests and all of them are usable.
+  const complete = evidence.originTestsComplete && tests.length > 0 && !edgeTests.length && !unusableTests.length;
+  // Cloudflare connects to port 443, unless an Origin Rule or the visitor's port changes it.
+  const portMatters = (zone) => !zones.some((z) => z.name === zone && z.rules && z.rules.http_request_origin && typeof z.rules.http_request_origin === 'object' && arr(z.rules.http_request_origin.relevant).length);
+  // The closest record decides, so a test or a measured host never counts for a wildcard that another record overrides.
+  const wildcardHosts = new Map(zones.flatMap((z) => arr(z.analytics && z.analytics.wildcardHosts).map((x) => { const [h, w] = x.split(' '); return [z.name + ' ' + hostOf(h), w.toLowerCase()]; })));
+  const belongsTo = (d, h) => { const n = hostOf(h); return n === d.name || (d.name.startsWith('*.') && covers(d.name, n) && wildcardHosts.get(d.zone + ' ' + n) === d.name); };
+  // Without the mapping, a classical host still counts against the wildcard, but no measured host counts for it.
+  const mayBelongTo = (d, h) => { const n = hostOf(h); return belongsTo(d, n) || (d.name.startsWith('*.') && covers(d.name, n) && !wildcardHosts.has(d.zone + ' ' + n) && !directRecords.some((x) => x.name === n)); };
+  const testsOf = (d) => tests.filter((o) => o.addr === d.content && covers(d.name, o.sni) && (o.sni === d.name || !directRecords.some((x) => x.name === o.sni)) && (o.port === 443 || !portMatters(d.zone)));
   const otherTests = tests.filter((o) => !directRecords.some((d) => testsOf(d).includes(o)));
 
   // What is known about each direct origin. "supports" answers whether the origin can do it, which decides pqh.
   const targets = directRecords.map((d) => {
     const own = testsOf(d);
-    const seen = originHosts.filter((h) => h.zone === d.zone && covers(d.name, h.host));
+    const seen = originHosts.filter((h) => h.zone === d.zone && mayBelongTo(d, h.host));
     const passed = own.some((o) => o.result === 'PASS'), failed = own.some((o) => o.result === 'FAIL');
-    const measuredPq = !seen.length && pqHosts.some((h) => h.zone === d.zone && covers(d.name, h.host));
+    const measuredPq = !seen.length && pqHosts.some((h) => h.zone === d.zone && belongsTo(d, h.host));
     const classicalSeen = seen.some((h) => !isDraftGroup(h.group));
     return { ...d, passed, failed, measuredPq, seen: seen.length > 0,
       supports: failed ? 'no' : passed || measuredPq ? 'yes' : classicalSeen ? 'no' : 'unknown',
@@ -394,9 +422,33 @@ export function evaluate(collection, opts = {}) {
   const spec = zones.filter((z) => ok(z.spectrum) && z.spectrum.length);
   const originRules = zones.filter((z) => z.rules && ok(z.rules.http_request_origin) && typeof z.rules.http_request_origin === 'object' && arr(z.rules.http_request_origin.relevant).some((x) => x.enabled !== false));
   const chOrigins = zones.filter((z) => ok(z.customHostnames) && z.customHostnames.customOriginServer > 0);
-  const otherZoneOpen = (z) => Math.max(0, cnt(z, 'otherZone') - arr(z.dns && z.dns.otherZone).map(record).filter((d) => pqHosts.some((h) => h.zone === z.name && covers(d.name, h.host))).length);
-  const hasOpenPath = (z) => workerZones.includes(z) || lbs.includes(z) || spec.includes(z) || originRules.includes(z) || chOrigins.includes(z) || otherZoneOpen(z) > 0 || cnt(z, 'privateIp') > 0;
-  const openPathZones = evidence.originTestsComplete ? [] : zones.filter(hasOpenPath);
+  // A record that leads to another zone or a private address needs its own result, whatever else was tested.
+  const sniTest = (d) => otherTests.find((o) => o.sni === d.name);
+  const otherZoneOpen = (z) => Math.max(0, cnt(z, 'otherZone') - otherZoneRecords.filter((d) => d.zone === z.name && (sniTest(d) || pqHosts.some((h) => h.zone === z.name && belongsTo(d, h.host)))).length);
+  const privateOpen = (z) => Math.max(0, cnt(z, 'privateIp') - privateRecords.filter((d) => d.zone === z.name && sniTest(d)).length);
+  const hasOtherPath = (z) => lbs.includes(z) || spec.includes(z) || originRules.includes(z) || chOrigins.includes(z) || otherZoneOpen(z) > 0 || privateOpen(z) > 0;
+
+  // Worker destinations. The analytics name the hosts that each script called in the last 7 days.
+  const W = acct.workers && typeof acct.workers === 'object' ? acct.workers : {};
+  const wPairs = (x) => (Array.isArray(x) ? x.map((y) => y.split(' ')) : null);
+  const wCalls = wPairs(W.calls), wDomains = wPairs(W.domains);
+  const workerInfo = new Map(workerZones.map((z) => {
+    const routed = Array.isArray(z.workerScripts) ? z.workerScripts : z.workerRoutes === 0 ? [] : null;
+    const scripts = uniq([...arr(routed), ...(wDomains || []).filter(([zone]) => zone === z.name).map((x) => x[1])]);
+    // A call to a hostname of these zones goes to a record that O3 already covers.
+    const hosts = uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || dnsOnly.includes(h)).map((host) => {
+      const own = otherTests.filter((o) => o.addr === host && o.port === 443), radarSays = (W.tests || {})[host];
+      return { host, state: own.some((o) => o.result === 'FAIL') ? 'fail' : own.length || radarSays === 'pass' ? 'pass' : radarSays === 'fail' ? 'fail' : 'open', unread: !own.length && unread(radarSays) };
+    });
+    return [z, { scripts, hosts, silent: scripts.filter((x) => !arr(W.active).includes(x) && !(wCalls || []).some(([y]) => y === x)), cut: !!W.cut || scripts.length >= 50,
+      unread: !wCalls || !wDomains || !routed || hosts.some((h) => h.unread) }];
+  }));
+  const workerHosts = (z, state) => (workerInfo.has(z) ? workerInfo.get(z).hosts.filter((h) => h.state === state).map((h) => h.host) : []);
+  // The statement that the supplied tests cover every target closes what the account data can't list, but no known untested host.
+  const workerOpen = (z) => workerInfo.has(z) && (workerHosts(z, 'open').length > 0 || (!complete && (workerInfo.get(z).unread || workerInfo.get(z).cut || workerInfo.get(z).silent.length > 0)));
+  const workerTargets = (z) => workerOpen(z) || (workerInfo.has(z) && workerInfo.get(z).hosts.length > 0);
+  const knownWorkerHosts = uniq([...workerInfo.values()].flatMap((w) => w.hosts.map((h) => h.host)));
+  const openPathZones = zones.filter((z) => workerOpen(z) || otherZoneOpen(z) > 0 || privateOpen(z) > 0 || (!complete && hasOtherPath(z)));
 
   // O1 encryption mode
   const modeOf = (z) => ok(z.settings) ? z.settings.ssl : null;
@@ -427,25 +479,31 @@ export function evaluate(collection, opts = {}) {
   // Page Rules and Configuration Rules can override the mode for single hostnames.
   const overrides = zones.flatMap((z) => {
     const names = [...arr(z.dns && z.dns.directOrigins), ...arr(z.dns && z.dns.otherZone)].map((x) => record(x).name);
-    const hits = (patterns, unsure) => (patterns.length ? names.filter((n) => patterns.some((re) => re.test(n.replace(/^\*/, 'x')))) : unsure ? names : []);
     const glob = (g) => new RegExp('^' + g.toLowerCase().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
-    const pages = arr(z.pageRuleTlsOverrides).map((x) => ({ mode: (/\bssl="(\w+)"/.exec(x) || [])[1], label: x.split(' ')[0], hosts: hits([glob(x.split(' ')[0].replace(/^[a-z*]+:\/\//i, '').split('/')[0].replace(/:\d+$/, ''))], true) }));
+    // A wildcard record and a pattern overlap if either one covers the other.
+    const hits = (patterns) => (patterns ? names.filter((n) => patterns.some((g) => glob(g).test(n.replace(/^\*/, 'x')) || (n.startsWith('*.') && g.toLowerCase().endsWith(n.slice(1))))) : names);
+    const pages = arr(z.pageRuleTlsOverrides).map((x) => ({ mode: (/\bssl="(\w+)"/.exec(x) || [])[1], label: x.split(' ')[0], hosts: hits([x.split(' ')[0].replace(/^[a-z*]+:\/\//i, '').split('/')[0].replace(/:\d+$/, '')]) }));
+    // Only expressions that name exact hostnames narrow a rule. Every other expression may reach all hostnames.
+    const hostsIn = (x) => {
+      const text = String(x.expr || ''), quoted = [];
+      if (x.exprCut || text.length >= 160) return null;
+      const e = text.replace(/"((?:[^"\\]|\\.)*)"/g, (_, q) => { quoted.push(q); return 'Q'; });
+      const term = String.raw`[()\s]*http\.host\s*(?:eq\s|==|in\s*\{)[\sQ]+\}?[()\s]*`;
+      const only = new RegExp(`^${term}(?:(?:\\bor\\b|\\|\\|)${term})*$`).test(e);
+      const first = new RegExp(`^${term}(?:\\band\\b|&&)`).test(e) && !/\bor\b|\bxor\b|\bnot\b|\|\||\^\^|!/.test(e);
+      return only ? quoted : first ? quoted.slice(0, (new RegExp(`^${term}`).exec(e)[0].match(/Q/g) || []).length) : null;
+    };
     const cfg = z.rules && z.rules.http_config_settings;
-    const configs = arr(cfg && typeof cfg === 'object' && cfg.relevant).filter((x) => x.enabled !== false).map((x) => {
-      const quoted = [...String(x.expr || '').matchAll(/http\.host[^"]*((?:"[^"]*"\s*)+)/g)].flatMap((m) => [...m[1].matchAll(/"([^"]*)"/g)].map((q) => q[1])).filter(Boolean);
-      const negated = /\bnot\b|!=|\bne\b/.test(x.expr || '');
-      const loose = /http\.host\s+(contains|matches|~)|(starts|ends)_with\(http\.host/.test(x.expr || '');
-      return { mode: x.ssl || (/"ssl":"(\w+)"/.exec(x.params || '') || [])[1], label: x.desc || 'Configuration Rule', hosts: hits(negated || loose || x.exprCut ? [] : quoted.map(glob), true) };
-    });
+    const configs = arr(cfg && typeof cfg === 'object' && cfg.relevant).filter((x) => x.enabled !== false).map((x) => ({ mode: x.ssl || (/"ssl":"(\w+)"/.exec(x.params || '') || [])[1], label: x.desc || 'Configuration Rule', hosts: hits(hostsIn(x)) }));
     return [...pages, ...configs].filter((x) => x.mode && x.hosts.length).map((x) => ({ ...x, zone: z.name }));
   });
   const weakOver = overrides.filter((x) => ['off', 'flexible'].includes(x.mode));
   const fullOver = overrides.filter((x) => x.mode === 'full' && !fullDirect.some((z) => z.name === x.zone) && !weakModeDirect.some((z) => z.name === x.zone));
   const overText = (xs) => some(xs.map((x) => t(`\`${x.label}\` on ${x.zone} sets ${x.mode === 'off' ? 'Off' : x.mode === 'full' ? 'Full' : 'Flexible'} for ${some(x.hosts, 3)}`, `\`${x.label}\` auf ${x.zone} setzt ${x.mode === 'off' ? 'Off' : x.mode === 'full' ? 'Full' : 'Flexible'} für ${some(x.hosts, 3)}`)), 4);
-  if (weakOver.length) add({ area: 3, id: 'O1r', status: 'Red', finding: {
+  if (weakOver.length) add({ area: 3, id: 'O1r', status: 'Amber', finding: {
     evidence: 'Configured', zones: uniq(weakOver.map((x) => x.zone)),
     finding: t(`Rules override the encryption mode of the zone. The rule ${overText(weakOver)}.`, `Regeln überschreiben den Verschlüsselungsmodus der Zone. Die Regel ${overText(weakOver)}.`),
-    why: t('Cloudflare connects to these origins without TLS, so there is no key agreement at all.', 'Cloudflare verbindet sich ohne TLS mit diesen Origins, es gibt also gar keinen Schlüsselaustausch.'),
+    why: t('With this setting, Cloudflare connects to these origins without TLS. Then there is no key agreement at all.', 'Mit dieser Einstellung verbindet sich Cloudflare ohne TLS mit diesen Origins. Dann gibt es gar keinen Schlüsselaustausch.'),
     fix: t('Give each origin a valid certificate, then remove the override or set it to Full (strict).', 'Geben Sie jedem Origin ein gültiges Zertifikat und entfernen Sie dann die Regel oder setzen Sie sie auf Full (strict).'),
     owner: 'customer', service: 'Origin PQ upgrade', sources: ['S17'],
     action: { tier: 'week', text: t(`Remove the rules that turn off TLS to the origins of ${list(uniq(weakOver.map((x) => x.zone)))}.`, `Entfernen Sie die Regeln, die TLS zu den Origins von ${list(uniq(weakOver.map((x) => x.zone)))} ausschalten.`) } } });
@@ -463,7 +521,7 @@ export function evaluate(collection, opts = {}) {
   const kexOffEnt = kexZones.filter((z) => z.autoOriginKex === false && isEnterprise(z.plan));
   const kexOffOther = kexZones.filter((z) => z.autoOriginKex === false && !isEnterprise(z.plan));
   if (kexOffEnt.length) {
-    const latent = !kexOffEnt.some((z) => cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || workerZones.includes(z));
+    const latent = !kexOffEnt.some((z) => cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || workerTargets(z));
     add({ area: 3, id: 'O2', status: 'Amber', finding: {
       evidence: 'Configured', zones: kexOffEnt.map((z) => z.name),
       finding: t(`Automatic key exchange is off on ${zn(kexOffEnt)}. ${kexOffEnt.length === 1 ? 'It is an Enterprise zone.' : kexOffEnt.length === 2 ? 'Both are Enterprise zones.' : `All ${word(kexOffEnt.length)} are Enterprise zones.`}`, `Automatic Key Exchange ist auf ${zn(kexOffEnt)} ausgeschaltet. ${kexOffEnt.length === 1 ? 'Es ist eine Enterprise-Zone.' : `Alle sind Enterprise-Zonen.`}`),
@@ -479,31 +537,35 @@ export function evaluate(collection, opts = {}) {
     fix: t('Turn on Automatic key exchange under SSL/TLS, Overview, Configure.', 'Schalten Sie Automatic Key Exchange unter SSL/TLS, Übersicht, Konfigurieren ein.'),
     owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3'],
     action: { tier: 'quarter', text: t(`Turn on Automatic key exchange on ${zn(kexOffOther)}.`, `Schalten Sie Automatic Key Exchange auf ${zn(kexOffOther)} ein.`) } } });
-  const kexScan = kexZones.filter((z) => cnt(z, 'direct') > 0);
-  const kexSkipped = zones.filter((z) => typeof z.autoOriginKex === 'boolean' && !kexZones.includes(z));
-  if (kexZones.length && kexZones.every((z) => z.autoOriginKex === true)) add({ area: 3, id: 'O2', status: kexScan.length ? 'Green' : 'Info', inPlace: [
-    t(`Automatic key exchange is on for ${zn(kexZones)}.`, `Automatic Key Exchange ist für ${zn(kexZones)} eingeschaltet.`),
-    kexScan.length ? '' : t('The scan has no public origin to test there.', 'Der Scan hat dort keinen öffentlichen Origin, den er testen kann.'),
-    kexSkipped.length ? t(`${zn(kexSkipped)} ${kexSkipped.length === 1 ? 'has' : 'have'} no proxied web records and ${kexSkipped.length === 1 ? 'isn\'t' : 'aren\'t'} part of this check.`, `${zn(kexSkipped)} ${kexSkipped.length === 1 ? 'hat' : 'haben'} keine Web-Einträge hinter dem Proxy und ${kexSkipped.length === 1 ? 'gehört' : 'gehören'} nicht zu dieser Prüfung.`) : '',
-  ].filter(Boolean).join(' ') });
-
-  // O8 what Cloudflare offers. An Enterprise zone without a saved preference offers only classical groups,
-  // and the API doesn't show whether a preference exists. Only a measured group or pqh settles it.
+  // The switch alone proves nothing. The scan skips Tunnel, Workers and private addresses, and an Enterprise zone
+  // without a saved preference offers origins only classical groups. The API doesn't show whether a preference exists.
   const measuredPqZone = (z) => pqHosts.some((h) => h.zone === z.name) || parseGroups(z.analytics && z.analytics.originGroups).some((g) => isPQ(g.g));
   const requiresPq = (z) => Array.isArray(z.originComplianceModes) && z.originComplianceModes.includes('pqh');
-  const offerOpen = dnsZones.filter((z) => isEnterprise(z.plan) && (cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || workerZones.includes(z)) && !measuredPqZone(z) && !requiresPq(z));
-  if (offerOpen.length) {
-    const noScan = offerOpen.filter((z) => !cnt(z, 'direct'));
-    add({ area: 3, id: 'O8', status: 'Unverified', finding: {
-      evidence: 'Inferred', zones: offerOpen.map((z) => z.name),
-      finding: t(`Nothing measured shows that Cloudflare offers X25519MLKEM768 to the origins of ${zn(offerOpen)}.`, `Keine Messung zeigt, dass Cloudflare den Origins von ${zn(offerOpen)} X25519MLKEM768 anbietet.`)
-        + (noScan.length ? t(` ${zn(noScan)} ${noScan.length === 1 ? 'has' : 'have'} no public origin that Automatic key exchange can scan, so the scan can't save a preference there.`, ` ${zn(noScan)} ${noScan.length === 1 ? 'hat' : 'haben'} keinen öffentlichen Origin, den Automatic Key Exchange prüfen kann, daher kann der Scan dort keine Präferenz speichern.`) : ''),
-      why: t('Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls. The API doesn\'t show whether a preference exists.', 'Bis Cloudflare eine Präferenz speichert, bietet eine Enterprise-Zone Origins nur klassische Gruppen an, auch bei Worker-`fetch()`-Aufrufen. Die API zeigt nicht, ob eine Präferenz existiert.'),
-      fix: t('Keep Automatic key exchange on where the zone has public origins, the first scan can take several weeks. Where the scan can\'t reach a target, test every target and then select the compliance requirement Post-quantum hybrid.', 'Lassen Sie Automatic Key Exchange dort an, wo die Zone öffentliche Origins hat, der erste Scan kann mehrere Wochen dauern. Wo der Scan kein Ziel erreicht, testen Sie jedes Ziel und wählen Sie danach die Compliance-Anforderung Post-quantum hybrid.'),
-      confirm: t('A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms the offer.', 'Eine Anfrage an einen Origin, die in `OriginTLSKeyExchangeGroup` den Wert `X25519MLKEM768` zeigt, bestätigt das Angebot.'),
+  // Other plans always offer X25519MLKEM768, so there a tested origin is enough.
+  const testedZone = (z) => !isEnterprise(z.plan) && cnt(z, 'direct') + workerHosts(z, 'pass').length > 0 && !unlisted(z) && !openPathZones.includes(z) && !workerHosts(z, 'fail').length && targets.filter((d) => d.zone === z.name).every((d) => d.supports === 'yes');
+  const kexOn = zones.filter((z) => z.autoOriginKex === true && ok(z.dns));
+  const hasDirect = (z) => cnt(z, 'direct') + cnt(z, 'otherZone') > 0;
+  const kexTargets = kexOn.filter((z) => hasDirect(z) || workerTargets(z));
+  const kexProven = kexTargets.filter((z) => requiresPq(z) || measuredPqZone(z) || testedZone(z));
+  const kexOpen = kexTargets.filter((z) => !kexProven.includes(z));
+  const kexIdle = kexOn.filter((z) => !kexTargets.includes(z));
+  if (kexOpen.length) {
+    const noScan = kexOpen.filter((z) => !cnt(z, 'direct')), ent = kexOpen.filter((z) => isEnterprise(z.plan));
+    add({ area: 3, id: kexOffEnt.length || kexOffOther.length ? 'O2u' : 'O2', status: 'Unverified', finding: {
+      evidence: 'Not measured', zones: kexOpen.map((z) => z.name),
+      finding: t(`Automatic key exchange is on for ${zn(kexOpen)}, but no measured connection to an origin there used X25519MLKEM768.`, `Automatic Key Exchange ist für ${zn(kexOpen)} eingeschaltet, aber keine gemessene Verbindung zu einem Origin nutzte dort X25519MLKEM768.`)
+        + (noScan.length ? t(` ${zn(noScan)} ${noScan.length === 1 ? 'has' : 'have'} no public origin that the scan can test.`, ` ${zn(noScan)} ${noScan.length === 1 ? 'hat' : 'haben'} keinen öffentlichen Origin, den der Scan testen kann.`) : ''),
+      why: t('The setting alone proves nothing. The scan skips Tunnel, Workers and private addresses, and the API doesn\'t show its result.', 'Die Einstellung allein belegt nichts. Der Scan lässt Tunnel, Workers und private Adressen aus, und die API zeigt sein Ergebnis nicht.')
+        + (ent.length ? t(' Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls.', ' Bis Cloudflare eine Präferenz speichert, bietet eine Enterprise-Zone Origins nur klassische Gruppen an, auch bei Worker-`fetch()`-Aufrufen.') : ''),
+      fix: t('Keep the setting on where the zone has public origins, the first scan can take several weeks. Where the scan can\'t reach a target, test every target and then select the compliance requirement Post-quantum hybrid.', 'Lassen Sie die Einstellung dort an, wo die Zone öffentliche Origins hat, der erste Scan kann mehrere Wochen dauern. Wo der Scan kein Ziel erreicht, testen Sie jedes Ziel und wählen Sie danach die Compliance-Anforderung Post-quantum hybrid.'),
+      confirm: t('A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms it.', 'Eine Anfrage an einen Origin, die in `OriginTLSKeyExchangeGroup` den Wert `X25519MLKEM768` zeigt, bestätigt es.'),
       owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S10'],
-      action: { tier: 'quarter', text: t(`Confirm that Cloudflare offers X25519MLKEM768 to the origins of ${zn(offerOpen)}.`, `Prüfen Sie, dass Cloudflare den Origins von ${zn(offerOpen)} X25519MLKEM768 anbietet.`) } } });
+      action: { tier: 'quarter', text: t(`Confirm that Cloudflare uses X25519MLKEM768 to the origins of ${zn(kexOpen)}.`, `Prüfen Sie, dass Cloudflare zu den Origins von ${zn(kexOpen)} X25519MLKEM768 nutzt.`) } } });
   }
+  if (kexProven.length || kexIdle.length) add({ area: 3, id: 'O2x', status: kexProven.length ? 'Green' : 'Info', inPlace: [
+    kexProven.length ? t(`Automatic key exchange is on for ${zn(kexProven)}, and the origin connection there has evidence.`, `Automatic Key Exchange ist für ${zn(kexProven)} eingeschaltet, und die Origin-Verbindung ist dort belegt.`) : '',
+    kexIdle.length ? t(`Automatic key exchange is on for ${zn(kexIdle)}, where the scan has no public origin to test.`, `Automatic Key Exchange ist für ${zn(kexIdle)} eingeschaltet, dort hat der Scan keinen öffentlichen Origin zum Testen.`) : '',
+  ].filter(Boolean).join(' ') });
 
   // O3 measured origin groups
   const bad = (h) => ['direct', 'otherZone'].includes(h.cls);
@@ -538,12 +600,12 @@ export function evaluate(collection, opts = {}) {
     owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S21'],
     action: { tier: 'quarter', text: t(`Upgrade ${some(uniq(draftHosts.map((h) => h.host)), 4)} from the draft group to X25519MLKEM768.`, `Stellen Sie ${some(uniq(draftHosts.map((h) => h.host)), 4)} von der Entwurfsgruppe auf X25519MLKEM768 um.`) } } });
   if (untestedCount) add({ area: 3, id: 'O3u', status: 'Unverified', finding: {
-    evidence: 'Missing', zones: uniq([...untested.map((d) => d.zone), ...dnsZones.filter(unlisted).map((z) => z.name)]),
+    evidence: 'Not measured', zones: uniq([...untested.map((d) => d.zone), ...dnsZones.filter(unlisted).map((z) => z.name)]),
     finding: t(`${nf(untestedCount)} of ${nf(direct)} direct origins ${untestedCount === 1 ? 'has' : 'have'} no measured key exchange group and no origin test${untested.length ? `, namely ${some(uniq(untested.map((d) => d.name)))}` : ''}.`, `Für ${nf(untestedCount)} von ${nf(direct)} direkten Origins gibt es weder eine gemessene Gruppe noch einen Origin-Test${untested.length ? `, und zwar für ${some(uniq(untested.map((d) => d.name)))}` : ''}.`),
     why: t('The analytics show `UNK` when the group is unknown or Cloudflare didn\'t connect to the origin, for example for a cached answer. That proves nothing about the origin.', 'Die Analysedaten zeigen `UNK`, wenn die Gruppe unbekannt ist oder Cloudflare den Origin nicht kontaktiert hat, etwa bei einer Antwort aus dem Cache. Das belegt nichts über den Origin.'),
     fix: t('Run `scripts/origin-test.sh <record content> <hostname>` for each origin and add the output to the next assessment.', 'Führen Sie `scripts/origin-test.sh <Inhalt des DNS-Eintrags> <Hostname>` für jeden Origin aus und geben Sie die Ausgabe beim nächsten Assessment an.'),
     owner: 'customer', service: 'Origin PQ upgrade', sources: ['S4', 'S10'],
-    action: { tier: 'week', lead: t('Running the origin test is the first step.', 'Der erste Schritt ist der Origin-Test.'), text: t(`Run the origin test against the ${nf(untestedCount)} direct ${untestedCount === 1 ? 'origin' : 'origins'} without evidence.`, `Führen Sie den Origin-Test gegen die ${nf(untestedCount)} direkten Origins ohne Beleg aus.`) } } });
+    action: { tier: 'week', lead: t('Running the origin test is the first step.', 'Der erste Schritt ist der Origin-Test.'), text: t(`Run the origin test against the ${nf(untestedCount)} direct ${untestedCount === 1 ? 'origin' : 'origins'} without evidence.`, untestedCount === 1 ? 'Führen Sie den Origin-Test gegen den direkten Origin ohne Beleg aus.' : `Führen Sie den Origin-Test gegen die ${nf(untestedCount)} direkten Origins ohne Beleg aus.`) } } });
   if (!noneDirect.length && !classicalHosts.length && !draftHosts.length && !noneUnknown.length && noneExpected.length) add({ area: 3, id: 'O3', status: 'Info', finding: {
     evidence: 'Measured', zones: uniq(noneExpected.map((h) => h.zone)),
     finding: t(`${nf(noneTotal)} origin requests show the key exchange group \`NONE\`. All of them went to Tunnel, Worker or Cloudflare product hostnames. The other origin requests show \`UNK\`${pqOriginHosts.length ? ' or X25519MLKEM768' : ''}.`, `${nf(noneTotal)} Origin-Anfragen zeigen die Gruppe \`NONE\`. Alle gingen an Tunnel-, Worker- oder Cloudflare-Produkt-Hostnamen. Die übrigen Origin-Anfragen zeigen \`UNK\`${pqOriginHosts.length ? ' oder X25519MLKEM768' : ''}.`),
@@ -560,11 +622,13 @@ export function evaluate(collection, opts = {}) {
     const cleared = (h) => tests.some((o) => o.result === 'PASS' && covers(h.host, o.sni));
     const failing = (z) => uniq([
       ...targets.filter((d) => d.zone === z.name && d.supports === 'no').map((d) => d.name),
-      ...[...noneDirect, ...classicalHosts, ...noneUnknown].filter((h) => h.zone === z.name && !cleared(h)).map((h) => hostOf(h.host)),
-      ...(hasOpenPath(z) || !cnt(z, 'direct') ? otherTests.filter((o) => o.result === 'FAIL').map((o) => o.addr) : []),
+...[...noneDirect, ...classicalHosts].filter((h) => h.zone === z.name && !cleared(h)).map((h) => hostOf(h.host)),
+      ...workerHosts(z, 'fail'),
+      // A failed test with an SNI of the account belongs to that zone. Any other one can belong to each zone with unlisted targets.
+      ...otherTests.filter((o) => o.result === 'FAIL' && !knownWorkerHosts.includes(o.addr) && (zoneOf(o.sni) ? zoneOf(o.sni) === z : hasOtherPath(z) || workerInfo.has(z))).map((o) => o.addr),
     ]);
     const failZones = pqh.filter((z) => failing(z).length);
-    const openZones = pqh.filter((z) => !failZones.includes(z) && (targets.some((d) => d.zone === z.name && d.supports === 'unknown') || (ok(z.dns) && unlisted(z) > 0) || openPathZones.includes(z) || draftHosts.some((h) => h.zone === z.name)));
+    const openZones = pqh.filter((z) => !failZones.includes(z) && (targets.some((d) => d.zone === z.name && d.supports === 'unknown') || (ok(z.dns) && unlisted(z) > 0) || openPathZones.includes(z) || [...draftHosts, ...noneUnknown].some((h) => h.zone === z.name)));
     const clearZones = pqh.filter((z) => !failZones.includes(z) && !openZones.includes(z));
     if (failZones.length) add({ area: 3, id: 'O4', status: 'Red', finding: {
       evidence: 'Measured', zones: failZones.map((z) => z.name),
@@ -577,11 +641,11 @@ export function evaluate(collection, opts = {}) {
       evidence: 'Configured', zones: openZones.map((z) => z.name),
       finding: t(`${zn(openZones)} ${openZones.length === 1 ? 'requires' : 'require'} post-quantum key agreement to origins (compliance mode \`pqh\`), and some targets there have no test.`, `${zn(openZones)} ${openZones.length === 1 ? 'verlangt' : 'verlangen'} Post-Quanten-Schlüsselaustausch zu Origins (Compliance-Modus \`pqh\`), und einige Ziele dort sind nicht getestet.`),
       why: t('No target is known to fail. A target without a hybrid group on TLS 1.3 would fail with error 525.', 'Kein Ziel ist als fehlerhaft bekannt. Ein Ziel ohne hybride Gruppe auf TLS 1.3 würde mit Fehler 525 scheitern.'),
-      fix: t('Run the origin test against every origin and every outside service that the Workers call. Watch for error 525 until then.', 'Führen Sie den Origin-Test gegen jeden Origin und jeden externen Dienst aus, den die Workers aufrufen. Achten Sie bis dahin auf Fehler 525.'),
+      fix: t('Keep `pqh` and run the origin test against every origin and every outside service that the Workers call. Watch for error 525 until then.', 'Lassen Sie `pqh` an und führen Sie den Origin-Test gegen jeden Origin und jeden externen Dienst aus, den die Workers aufrufen. Achten Sie bis dahin auf Fehler 525.'),
       owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S4'],
       action: { tier: 'week', lead: t('Testing them is the first step.', 'Der erste Schritt ist, sie zu testen.'), text: t(`Run the origin test against every target of ${zn(openZones)}, because \`pqh\` is on.`, `Führen Sie den Origin-Test gegen jedes Ziel von ${zn(openZones)} aus, weil \`pqh\` eingeschaltet ist.`) } } });
     if (clearZones.length && !failZones.length && !openZones.length) {
-      const proven = clearZones.some((z) => targets.some((d) => d.zone === z.name)) || otherTests.length > 0;
+      const proven = clearZones.some((z) => targets.some((d) => d.zone === z.name) || workerHosts(z, 'pass').length) || otherTests.length > 0;
       add({ area: 3, id: 'O4', status: proven ? 'Green' : 'Info', finding: {
         evidence: proven ? 'Measured' : 'Configured', zones: clearZones.map((z) => z.name),
         finding: t(`${zn(clearZones)} ${clearZones.length === 1 ? 'requires' : 'require'} post-quantum key agreement to origins (compliance mode \`pqh\`).`, `${zn(clearZones)} ${clearZones.length === 1 ? 'verlangt' : 'verlangen'} Post-Quanten-Schlüsselaustausch zu Origins (Compliance-Modus \`pqh\`).`) + (proven ? t(' Every known target supports it.', ' Jedes bekannte Ziel unterstützt ihn.') : t(' The assessment found no target there.', ' Das Assessment fand dort kein Ziel.')),
@@ -591,36 +655,74 @@ export function evaluate(collection, opts = {}) {
     }
   } else if (cmplRead.length === zones.length && zones.length) checks.push({ area: 3, id: 'O4x', status: 'Info', inPlace: t('No zone requires post-quantum key agreement to origins, so no origin fails for lack of it.', 'Keine Zone verlangt Post-Quanten-Schlüsselaustausch zu Origins, daher scheitert kein Origin, dem er fehlt.') });
 
-  // O6 unscanned paths
+  // O6 Worker destinations
+  const wz = [...workerInfo.keys()].filter((z) => workerInfo.get(z).scripts.length || workerInfo.get(z).unread);
+  if (wz.length) {
+    const all = (state) => uniq(wz.flatMap((z) => workerHosts(z, state)));
+    const failedHosts = all('fail'), openHosts = all('open'), passedHosts = all('pass');
+    const count = uniq(wz.flatMap((z) => workerInfo.get(z).scripts)).length;
+    const intro = count ? t(`${nf(count)} ${count === 1 ? 'Worker runs' : 'Workers run'} on ${zn(wz)}.`, `${nf(count)} ${count === 1 ? 'Worker läuft' : 'Workers laufen'} auf ${zn(wz)}.`) : t(`Workers run on ${zn(wz)}.`, `Auf ${zn(wz)} laufen Workers.`);
+    const passText = passedHosts.length ? t(` ${nf(passedHosts.length)} outside ${passedHosts.length === 1 ? 'host' : 'hosts'} that they called in the last 7 days passed the test for X25519MLKEM768, namely ${some(passedHosts)}.`, ` ${nf(passedHosts.length)} externe ${passedHosts.length === 1 ? 'Host, den' : 'Hosts, die'} sie in den letzten 7 Tagen aufriefen, ${passedHosts.length === 1 ? 'hat' : 'haben'} den Test auf X25519MLKEM768 bestanden, und zwar ${some(passedHosts)}.`) : '';
+    if (failedHosts.length) add({ area: 3, id: 'O6', status: 'Amber', finding: {
+      evidence: 'Measured', zones: wz.filter((z) => workerHosts(z, 'fail').length).map((z) => z.name),
+      finding: t(`Workers call ${some(failedHosts)}, and ${failedHosts.length === 1 ? 'this host doesn\'t' : 'these hosts don\'t'} support X25519MLKEM768.`, `Workers rufen ${some(failedHosts)} auf, und ${failedHosts.length === 1 ? 'dieser Host unterstützt' : 'diese Hosts unterstützen'} X25519MLKEM768 nicht.`),
+      why: t('These calls get only classical key agreement. With `pqh`, a call to such a host can fail with error 525.', 'Diese Aufrufe bekommen nur klassischen Schlüsselaustausch. Mit `pqh` kann ein Aufruf an einen solchen Host mit Fehler 525 scheitern.'),
+      fix: t('Ask the operator of each host for TLS 1.3 with X25519MLKEM768, then test again.', 'Fragen Sie den Betreiber jedes Hosts nach TLS 1.3 mit X25519MLKEM768 und testen Sie danach erneut.'),
+      owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S11'],
+      action: { tier: 'quarter', text: t(`Ask the operators of ${some(failedHosts, 4)} for X25519MLKEM768.`, `Fragen Sie die Betreiber von ${some(failedHosts, 4)} nach X25519MLKEM768.`) } } });
+    const wo = wz.filter(workerOpen);
+    if (wo.length) {
+      const silent = complete ? [] : uniq(wo.flatMap((z) => workerInfo.get(z).silent));
+      const blindW = !complete && wo.some((z) => workerInfo.get(z).unread), cutW = !complete && !blindW && wo.some((z) => workerInfo.get(z).cut);
+      add({ area: 3, id: failedHosts.length ? 'O6u' : 'O6', status: 'Unverified', finding: {
+        evidence: 'Not measured', zones: wo.map((z) => z.name),
+        finding: intro
+          + (blindW ? (wCalls ? t(' The assessment couldn\'t read which Workers these are, so it doesn\'t know the outside hosts that they call.', ' Das Assessment konnte nicht lesen, welche Workers das sind, daher kennt es die externen Hosts nicht, die sie aufrufen.') : t(' The assessment couldn\'t read which outside hosts they call.', ' Das Assessment konnte nicht lesen, welche externen Hosts sie aufrufen.')) : '')
+          + (openHosts.length ? t(` No test covers ${some(openHosts)}, which they called in the last 7 days.`, ` Für ${some(openHosts)} gibt es keinen Test, obwohl sie in den letzten 7 Tagen aufgerufen wurden.`) : '')
+          + (silent.length && !blindW ? t(` ${some(silent)} had no recorded traffic in that time, so the destinations are unknown.`, ` ${some(silent)} ${silent.length === 1 ? 'hatte' : 'hatten'} in dieser Zeit keinen aufgezeichneten Verkehr, daher sind die Ziele unbekannt.`) : '')
+          + (cutW ? t(' The list of called hosts is longer than the assessment can read.', ' Die Liste der aufgerufenen Hosts ist länger, als das Assessment lesen kann.') : '') + passText,
+        why: t('Automatic key exchange doesn\'t scan the hosts that Workers call. Worker `fetch()` calls follow the zone setting in O2.', 'Automatic Key Exchange prüft die Hosts nicht, die Workers aufrufen. Worker-`fetch()`-Aufrufe folgen der Zoneneinstellung aus O2.'),
+        fix: (blindW ? t('Sign in again with `Workers Metadata Read-Only`, so that the assessment can list and test the hosts. ', 'Melden Sie sich mit `Workers Metadata Read-Only` erneut an, damit das Assessment die Hosts auflisten und testen kann. ') : '')
+          + t('Run the origin test against each outside host without a result and add the output to the next assessment.', 'Führen Sie den Origin-Test gegen jeden externen Host ohne Ergebnis aus und geben Sie die Ausgabe beim nächsten Assessment an.'),
+        owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S11'],
+        action: { tier: 'quarter', text: openHosts.length ? t(`Run the origin test against ${some(openHosts, 4)}, which the Workers call.`, `Führen Sie den Origin-Test gegen ${some(openHosts, 4)} aus, weil die Workers diese Hosts aufrufen.`) : t('List the outside hosts that the Workers call, and run the origin test against them.', 'Listen Sie die externen Hosts auf, die die Workers aufrufen, und führen Sie den Origin-Test dagegen aus.') } } });
+    } else if (!failedHosts.length) add({ area: 3, id: 'O6', status: passedHosts.length ? 'Green' : 'Info', finding: {
+      evidence: passedHosts.length || !complete ? 'Measured' : 'Configured', zones: wz.map((z) => z.name),
+      finding: intro + (passText || (wz.some((z) => workerInfo.get(z).unread || workerInfo.get(z).silent.length) ? t(' The person who ran the assessment states that the supplied tests cover every target.', ' Wer das Assessment ausgeführt hat, gibt an, dass die gelieferten Tests jedes Ziel abdecken.') : t(' They called no outside host in the last 7 days.', ' Sie riefen in den letzten 7 Tagen keinen externen Host auf.'))),
+      why: t('Automatic key exchange doesn\'t scan the hosts that Workers call, so the test of each host is the evidence.', 'Automatic Key Exchange prüft die Hosts nicht, die Workers aufrufen, daher ist der Test jedes Hosts der Beleg.'),
+      fix: t('No action needed. Test each new outside host before a Worker calls it.', 'Keine Maßnahme nötig. Testen Sie jeden neuen externen Host, bevor ein Worker ihn aufruft.'),
+      owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S11'] } });
+  }
+
+  // O6p other paths that the scan can't see
   const parts = [];
-  if (originless) parts.push(t(`${nf(originless)} hostnames point to Workers through \`100::\` records${workerZones.length > 1 ? ', ' + list(workerZones.filter((z) => cnt(z, 'originless')).map((z) => `${cnt(z, 'originless')} on ${z.name}`)) : ''}`, `${nf(originless)} Hostnamen zeigen über \`100::\`-Einträge auf Workers${workerZones.length > 1 ? ', ' + list(workerZones.filter((z) => cnt(z, 'originless')).map((z) => `${cnt(z, 'originless')} auf ${z.name}`)) : ''}`));
-  const routes = sum(zones.map((z) => (typeof z.workerRoutes === 'number' ? z.workerRoutes : 0)));
-  if (routes) parts.push(t(`${nf(routes)} Worker routes run on the zones`, `${nf(routes)} Worker-Routen laufen auf den Zonen`));
   if (lbs.length) parts.push(t(`${nf(sum(lbs.map((z) => z.loadBalancers.length)))} load balancers send traffic to pool endpoints`, `${nf(sum(lbs.map((z) => z.loadBalancers.length)))} Load Balancer leiten Verkehr an Pool-Endpunkte`));
   if (spec.length) parts.push(t(`${nf(sum(spec.map((z) => z.spectrum.length)))} Spectrum applications forward traffic`, `${nf(sum(spec.map((z) => z.spectrum.length)))} Spectrum-Anwendungen leiten Verkehr weiter`));
   if (originRules.length) parts.push(t(`Origin Rules on ${zn(originRules)} change the origin, port or SNI`, `Origin Rules auf ${zn(originRules)} ändern Origin, Port oder SNI`));
   if (chOrigins.length) parts.push(t('custom hostnames use their own origin servers', 'Custom Hostnames nutzen eigene Origin-Server'));
   const otherOpen = sum(dnsZones.map(otherZoneOpen));
-  if (otherOpen) parts.push(t(`${nf(otherOpen)} records point to origins in another zone`, `${nf(otherOpen)} Einträge zeigen auf Origins in einer anderen Zone`));
-  if (privateIp) parts.push(t(`${nf(privateIp)} records point to private addresses`, `${nf(privateIp)} Einträge zeigen auf private Adressen`));
+  if (otherOpen) parts.push(t(`${nf(otherOpen)} ${otherOpen === 1 ? 'record points to an origin' : 'records point to origins'} in another zone`, `${nf(otherOpen)} ${otherOpen === 1 ? 'Eintrag zeigt auf einen Origin' : 'Einträge zeigen auf Origins'} in einer anderen Zone`));
+  const privOpen = sum(dnsZones.map(privateOpen));
+  if (privOpen) parts.push(t(`${nf(privOpen)} ${privOpen === 1 ? 'record points to a private address' : 'records point to private addresses'}`, `${nf(privOpen)} ${privOpen === 1 ? 'Eintrag zeigt auf eine private Adresse' : 'Einträge zeigen auf private Adressen'}`));
   if (parts.length) {
-    const covered = evidence.originTestsComplete, failed = otherTests.some((o) => o.result === 'FAIL');
+    const pathTests = otherTests.filter((o) => !knownWorkerHosts.includes(o.addr));
+    const covered = complete && !otherOpen && !privOpen, failed = pathTests.some((o) => o.result === 'FAIL');
     const sentences = parts.map((p) => p[0].toUpperCase() + p.slice(1) + '.').join(' ');
-    const zs = zones.filter(hasOpenPath).map((z) => z.name);
-    if (covered) add({ area: 3, id: 'O6', status: otherTests.length && !failed ? 'Green' : 'Info', finding: {
-      evidence: otherTests.length ? 'Measured' : 'Configured', zones: zs,
-      finding: sentences + (otherTests.length ? t(` The person who ran the assessment states that the ${nf(otherTests.length)} supplied ${otherTests.length === 1 ? 'test covers' : 'tests cover'} every target of these paths.`, ` Wer das Assessment ausgeführt hat, gibt an, dass die ${nf(otherTests.length)} gelieferten Tests jedes Ziel dieser Wege abdecken.`)
-        : t(' The person who ran the assessment states that these paths lead to no further target.', ' Wer das Assessment ausgeführt hat, gibt an, dass diese Wege zu keinem weiteren Ziel führen.')),
+    const zs = zones.filter(hasOtherPath).map((z) => z.name);
+    if (covered) add({ area: 3, id: 'O6p', status: pathTests.length && !failed ? 'Green' : 'Info', finding: {
+      evidence: pathTests.length ? 'Measured' : 'Configured', zones: zs,
+      finding: sentences + (pathTests.length ? t(` The person who ran the assessment states that the ${nf(pathTests.length)} supplied ${pathTests.length === 1 ? 'test covers' : 'tests cover'} every target of these paths.`, ` Wer das Assessment ausgeführt hat, gibt an, dass die ${nf(pathTests.length)} gelieferten Tests jedes Ziel dieser Wege abdecken.`)
+        : t(' The person who ran the assessment states that the supplied tests cover every target of these paths.', ' Wer das Assessment ausgeführt hat, gibt an, dass die gelieferten Tests jedes Ziel dieser Wege abdecken.')),
       why: t('Automatic key exchange doesn\'t scan these paths, so the tests are the only evidence.', 'Automatic Key Exchange prüft diese Wege nicht, daher sind die Tests der einzige Beleg.'),
       fix: failed ? t('Upgrade the targets that failed the origin test, see O7.', 'Aktualisieren Sie die Ziele, die den Origin-Test nicht bestanden haben, siehe O7.') : t('No action needed. Test each new target before you use it.', 'Keine Maßnahme nötig. Testen Sie jedes neue Ziel, bevor Sie es nutzen.'),
       owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3', 'S4'] } });
-    else add({ area: 3, id: 'O6', status: 'Unverified', finding: {
-      evidence: 'Missing', zones: zs,
-      finding: sentences + (originless || routes ? t(' The API doesn\'t show which outside services these Workers call.', ' Die API zeigt nicht, welche externen Dienste diese Workers aufrufen.') : ''),
-      why: t('Automatic key exchange doesn\'t scan these paths, or scans them with a different SNI. Worker `fetch()` calls follow the zone setting in O2.', 'Automatic Key Exchange prüft diese Wege nicht oder mit einem anderen SNI. Worker-`fetch()`-Aufrufe folgen der Zoneneinstellung aus O2.'),
-      fix: t('List each pool endpoint, override target and outside API that the Workers call, and run the origin test against each one. Add the outputs to the next assessment and confirm that the list is complete.', 'Listen Sie jeden Pool-Endpunkt, jedes Override-Ziel und jede externe API auf, die die Workers aufrufen, und führen Sie den Origin-Test gegen jedes Ziel aus. Geben Sie die Ausgaben beim nächsten Assessment an und bestätigen Sie, dass die Liste vollständig ist.'),
+    else add({ area: 3, id: 'O6p', status: 'Unverified', finding: {
+      evidence: 'Not measured', zones: zs,
+      finding: sentences,
+      why: t('Automatic key exchange doesn\'t scan these paths, or scans them with a different SNI.', 'Automatic Key Exchange prüft diese Wege nicht oder mit einem anderen SNI.'),
+      fix: t('List each pool endpoint and override target, and run the origin test against each one. Add the outputs to the next assessment and confirm that the list is complete.', 'Listen Sie jeden Pool-Endpunkt und jedes Override-Ziel auf und führen Sie den Origin-Test gegen jedes Ziel aus. Geben Sie die Ausgaben beim nächsten Assessment an und bestätigen Sie, dass die Liste vollständig ist.'),
       owner: 'customer', service: 'Origin PQ upgrade', sources: ['S3'],
-      action: { tier: 'quarter', text: originless || routes ? t('List the outside APIs that the Workers call, and run the origin test against them.', 'Listen Sie die externen APIs auf, die die Workers aufrufen, und führen Sie den Origin-Test dagegen aus.') : t('Run the origin test against every endpoint that the scan can\'t see.', 'Führen Sie den Origin-Test gegen jeden Endpunkt aus, den der Scan nicht sieht.') } } });
+      action: { tier: 'quarter', text: t('Run the origin test against every endpoint that the scan can\'t see.', 'Führen Sie den Origin-Test gegen jeden Endpunkt aus, den der Scan nicht sieht.') } } });
   }
   // O7 origin tests
   const named = (o) => t(`${o.target} (SNI ${o.sni})`, `${o.target} (SNI ${o.sni})`);
@@ -641,6 +743,7 @@ export function evaluate(collection, opts = {}) {
     action: { tier: 'quarter', text: t(`Upgrade the TLS stack of ${some(failed.map((o) => o.target), 4)}.`, `Aktualisieren Sie den TLS-Stack von ${some(failed.map((o) => o.target), 4)}.`) } } });
   if (targets.length && !untestedCount && targets.every((d) => d.supports === 'yes')) add({ area: 3, id: 'O3y', status: 'Green', inPlace: t(`X25519MLKEM768 has evidence for ${direct === 1 ? 'the only direct origin' : `all ${nf(direct)} direct origins`}, from traffic or from the origin test.`, `X25519MLKEM768 ist für ${direct === 1 ? 'den einzigen direkten Origin' : `alle ${nf(direct)} direkten Origins`} belegt, durch Verkehr oder durch den Origin-Test.`) });
   for (const o of allTests.filter((x) => !['PASS', 'FAIL'].includes(x.result))) coverage.push(t(`The origin test against ${o.target} gave ${o.result}, so it doesn't count. Rerun it from a network without TLS inspection that can reach the origin.`, `Der Origin-Test gegen ${o.target} ergab ${o.result} und zählt daher nicht. Wiederholen Sie ihn aus einem Netz ohne TLS-Inspektion, das den Origin erreicht.`));
+  if (evidence.originTestsComplete && !complete) coverage.push(t('The statement that the origin tests cover every target doesn\'t count, because no test was supplied or some tests have no usable result.', 'Die Angabe, dass die Origin-Tests jedes Ziel abdecken, zählt nicht, weil kein Test vorliegt oder einige Tests kein verwertbares Ergebnis haben.'));
   if (edgeTests.length) coverage.push(t(`The origin test against ${some(edgeTests.map((o) => o.target))} reached the Cloudflare edge or a hostname that isn't a known origin, so it doesn't count. Use the content of the DNS record as the target.`, `Der Origin-Test gegen ${some(edgeTests.map((o) => o.target))} erreichte die Cloudflare-Edge oder einen Hostnamen, der kein bekannter Origin ist, und zählt daher nicht. Verwenden Sie den Inhalt des DNS-Eintrags als Ziel.`));
   if (!allTests.length) coverage.push(direct + otherZone
     ? t(`No origin test was supplied. Run \`scripts/origin-test.sh\` against the ${nf(direct + otherZone)} direct origins from a network that reaches them.`, `Es liegt kein Origin-Test vor. Führen Sie \`scripts/origin-test.sh\` gegen die ${nf(direct + otherZone)} direkten Origins aus einem Netz aus, das sie erreicht.`)
@@ -649,17 +752,21 @@ export function evaluate(collection, opts = {}) {
   const hasTargets = (z) => !ok(z.dns) || cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || workerZones.includes(z);
   const phase = (z, k) => (z.rules || {})[k];
   gapIf(3, 'the DNS records', 'die DNS-Einträge', 'DNS Read', (z) => unread(z.dns));
+  gapIf(3, 'all DNS records', 'alle DNS-Einträge', 'DNS Read', (z) => ok(z.dns) && z.dns.partial);
   gapIf(3, 'the encryption mode', 'den Verschlüsselungsmodus', 'Zone Settings Read', (z) => hasTargets(z) && lacks(z, 'ssl'));
   gapIf(3, 'Automatic key exchange', 'Automatic Key Exchange', 'Zone Settings Read', (z) => hasTargets(z) && typeof z.autoOriginKex !== 'boolean');
   gapIf(3, 'the compliance mode', 'den Compliance-Modus', 'Zone Settings Read', (z) => hasTargets(z) && !Array.isArray(z.originComplianceModes));
   gapIf(3, 'the origin key exchange groups', 'die Gruppen zum Origin', 'Analytics Read', (z) => hasTargets(z) && !!z.analytics.error);
   gapIf(3, 'the rules that override the encryption mode', 'die Regeln zum Verschlüsselungsmodus', 'Config Settings Read', (z) => hasTargets(z) && (unread(z.pageRuleTlsOverrides) || unread(phase(z, 'http_config_settings'))));
-  if (!evidence.originTestsComplete) {
+  if (!complete) {
     gapIf(3, 'the load balancers', 'die Load Balancer', 'Load Balancers Read', (z) => unread(z.loadBalancers));
     gapIf(3, 'the Spectrum applications', 'die Spectrum-Anwendungen', 'Zone Settings Read', (z) => unread(z.spectrum));
     gapIf(3, 'the Origin Rules', 'die Origin Rules', 'Origin Read', (z) => unread(phase(z, 'http_request_origin')));
     gapIf(3, 'the Worker routes', 'die Worker-Routen', 'Workers Routes Read', (z) => unread(z.workerRoutes));
     gapIf(3, 'the custom hostnames', 'die Custom Hostnames', 'SSL and Certificates Read', (z) => unread(z.customHostnames) && !chUnsure.includes(z));
+    // If no host that any Worker of the account calls failed, the missing part can hide at most an open host, and O6 says so.
+    const callsHideFail = !wCalls || !ok(W.tests) || uniq(wCalls.map((x) => x[1])).some((h) => W.tests[h] === 'fail' || unread(W.tests[h]));
+    if (callsHideFail) gapIf(3, 'the hosts that Workers call', 'die von Workers aufgerufenen Hosts', 'Workers Metadata Read-Only', (z) => workerInfo.has(z) && workerInfo.get(z).unread);
   }
   addGaps(3, 'O0', 'PQ readiness assessment');
   const hostsCut = zones.filter((z) => z.analytics && z.analytics.originHostsCut);
@@ -672,7 +779,9 @@ export function evaluate(collection, opts = {}) {
   if (aopRead.length) add({ area: 4, id: 'A1', status: 'Info', finding: {
     evidence: 'Configured', zones: aopOn.map((z) => z.name),
     finding: aopOn.length ? t(`Authenticated Origin Pulls is on for ${zn(aopOn)}.`, `Authenticated Origin Pulls ist für ${zn(aopOn)} eingeschaltet.`) : isAll(aopRead) ? t('Authenticated Origin Pulls is off on every zone.', 'Authenticated Origin Pulls ist auf keiner Zone eingeschaltet.') : t(`Authenticated Origin Pulls is off on ${zn(aopRead)}.`, `Authenticated Origin Pulls ist auf ${zn(aopRead)} ausgeschaltet.`),
-    why: aopOn.length ? t('The origin can tell Cloudflare from anyone else by its client certificate. Cloudflare supports ML-DSA client certificates for this.', 'Der Origin erkennt Cloudflare am Client-Zertifikat. Cloudflare unterstützt dafür ML-DSA-Client-Zertifikate.') : direct + otherZone ? t('Without it, an origin can\'t tell Cloudflare from anyone else by TLS alone.', 'Ohne diese Funktion kann ein Origin Cloudflare allein per TLS nicht von anderen unterscheiden.') : t('All origins are Tunnel or Cloudflare products, so it isn\'t needed today.', 'Alle Origins sind Tunnel oder Cloudflare-Produkte, daher ist es heute nicht nötig.'),
+    why: aopOn.length ? t('The origin can tell Cloudflare from anyone else by its client certificate. Cloudflare supports ML-DSA client certificates for this.', 'Der Origin erkennt Cloudflare am Client-Zertifikat. Cloudflare unterstützt dafür ML-DSA-Client-Zertifikate.') : direct + otherZone ? t('Without it, an origin can\'t tell Cloudflare from anyone else by TLS alone.', 'Ohne diese Funktion kann ein Origin Cloudflare allein per TLS nicht von anderen unterscheiden.') 
+      : !isAll(dnsZones) ? t('The DNS records couldn\'t be read, so the assessment doesn\'t know whether these zones have direct origins.', 'Die DNS-Einträge konnten nicht gelesen werden, daher weiß das Assessment nicht, ob diese Zonen direkte Origins haben.')
+      : t('All origins are or Cloudflare products, so it isn\'t needed today.', 'Alle Origins sind Tunnel oder Cloudflare-Produkte, daher ist es heute nicht nötig.'),
     fix: direct + otherZone ? t('Plan Authenticated Origin Pulls with an ML-DSA client certificate in the post-quantum programme.', 'Planen Sie Authenticated Origin Pulls mit einem ML-DSA-Client-Zertifikat im Post-Quanten-Programm.') : t('No action needed.', 'Keine Maßnahme nötig.'),
     owner: 'customer', service: 'Crypto inventory and PQ roadmap', sources: ['S12'],
     action: direct + otherZone ? { tier: 'programme', text: t('Plan post-quantum origin authentication with ML-DSA certificates for Authenticated Origin Pulls and the Custom Origin Trust Store.', 'Planen Sie Post-Quanten-Origin-Authentifizierung mit ML-DSA-Zertifikaten für Authenticated Origin Pulls und den Custom Origin Trust Store.') } : null } });
@@ -718,13 +827,13 @@ export function evaluate(collection, opts = {}) {
   }
   const ipsec = ok(acct.ipsecTunnels) ? acct.ipsecTunnels : null;
   const gre = typeof acct.greTunnels === 'number' ? acct.greTunnels : 0;
-  const proofs = evidence.ipsecProofs.map(parseIpsecProof);
+  const proofs = evidence.ipsecProofs.map((p) => parseIpsecProof(p, arr(ipsec).map((x) => String(x.name))));
   const proofOf = (x) => proofs.filter((p) => p.tunnel.toLowerCase() === String(x.name).toLowerCase());
   // An IPsec tunnel is proven by the device's own IKE status or, for an appliance, by its software version.
   const ipsecState = (x) => {
     const own = proofOf(x);
     if (own.some((p) => p.result === 'FAIL')) return 'classical';
-    if (own.some((p) => p.result === 'PASS')) return 'proven';
+    if (own.length && own.every((p) => p.result === 'PASS')) return 'proven';
     if (!x.applianceSite) return 'open';
     const v = arr(x.applianceVersions).filter((y) => /^v?\d+\.\d+/.test(y));
     if (!v.length || v.length < arr(x.applianceVersions).length) return 'open';
@@ -740,7 +849,7 @@ export function evaluate(collection, opts = {}) {
     owner: 'customer', service: 'Cloudflare One hardening', sources: ['S2', 'S16'],
     action: { tier: 'quarter', text: t(`Turn on ML-KEM for ${some(ipsecClassical, 4)}.`, `Schalten Sie ML-KEM für ${some(ipsecClassical, 4)} ein.`) } } });
   if (ipsecOpen.length) add({ area: 5, id: 'Z3', status: 'Unverified', finding: {
-    evidence: 'Missing', zones: [],
+    evidence: 'Not measured', zones: [],
     finding: t(`Nothing shows which key agreement the IPsec ${ipsecOpen.length === 1 ? 'tunnel' : 'tunnels'} ${some(ipsecOpen)} ${ipsecOpen.length === 1 ? 'uses' : 'use'}. The API doesn't return it.`, `Kein Beleg zeigt, welchen Schlüsselaustausch ${ipsecOpen.length === 1 ? 'der IPsec-Tunnel' : 'die IPsec-Tunnel'} ${some(ipsecOpen)} ${ipsecOpen.length === 1 ? 'nutzt' : 'nutzen'}. Die API gibt ihn nicht aus.`),
     why: t('IPsec uses ML-KEM only when the branch device and its firmware support it.', 'IPsec nutzt ML-KEM nur, wenn das Filialgerät und seine Firmware es unterstützen.'),
     fix: t('Compare each device with Cloudflare\'s list of tested vendors. Then copy the status of the established IKE tunnel from the device and add it to the next assessment. It has to name ML-KEM-768 or ML-KEM-1024.', 'Vergleichen Sie jedes Gerät mit Cloudflares Liste getesteter Hersteller. Kopieren Sie dann den Status des aufgebauten IKE-Tunnels vom Gerät und geben Sie ihn beim nächsten Assessment an. Er muss ML-KEM-768 oder ML-KEM-1024 nennen.'),
@@ -770,7 +879,7 @@ export function evaluate(collection, opts = {}) {
       fix: t('Watch the Cloudflare changelog.', 'Verfolgen Sie das Cloudflare-Changelog.'),
       owner: 'partner', service: 'None', sources: ['S7'] } });
   }
-  if (unread(acct.tunnels)) gap(5, 'the tunnels', 'die Tunnel', 'Cloudflare Tunnel Read');
+  if (unread(acct.tunnels) || acct.tunnelsPartial) gap(5, 'the tunnels', 'die Tunnel', 'Cloudflare Tunnel Read');
   if (unread(acct.deviceProfiles) || unread(acct.deviceDefaultProfile)) gap(5, 'the device profiles', 'die Geräteprofile', 'Zero Trust Read');
   if (unread(acct.ipsecTunnels)) gap(5, 'the IPsec tunnels', 'die IPsec-Tunnel', 'Magic WAN Read');
   if (unread(acct.greTunnels)) gap(5, 'the GRE tunnels', 'die GRE-Tunnel', 'Magic WAN Read');
@@ -779,7 +888,7 @@ export function evaluate(collection, opts = {}) {
 
   // ===== Area 6. Visibility =====
   const lpRead = zones.filter((z) => Array.isArray(z.logpush));
-  const lpDenied = zones.filter((z) => unread(z.logpush));
+  const lpDenied = zones.filter((z) => isEnterprise(z.plan) && unread(z.logpush)); // Logpush for HTTP requests needs an Enterprise plan
   const httpJobs = lpRead.flatMap((z) => z.logpush.filter((j) => j.dataset === 'http_requests').map((j) => ({ ...j, zone: z.name })));
   if (httpJobs.length) {
     const missing = httpJobs.filter((j) => j.fieldsKnown && !(j.tlsFields.includes('ClientTLSKeyExchangeGroup') && j.tlsFields.includes('OriginTLSKeyExchangeGroup')));
@@ -801,7 +910,7 @@ export function evaluate(collection, opts = {}) {
   // and never asks for that permission.
   const lpNoFields = httpJobs.filter((j) => !j.fieldsKnown);
   if (lpDenied.length || lpNoFields.length) add({ area: 6, id: 'L1u', status: 'Unverified', finding: {
-    evidence: 'Missing', zones: uniq([...lpDenied.map((z) => z.name), ...lpNoFields.map((j) => j.zone)]),
+    evidence: 'Not measured', zones: uniq([...lpDenied.map((z) => z.name), ...lpNoFields.map((j) => j.zone)]),
     finding: [
       lpDenied.length ? t(`The Logpush jobs of ${zn(lpDenied)} couldn't be checked with read access.`, `Die Logpush-Jobs von ${zn(lpDenied)} ließen sich mit Lesezugriff nicht prüfen.`) : '',
       lpNoFields.length ? t(`The Logpush ${lpNoFields.length === 1 ? 'job' : 'jobs'} ${some(lpNoFields.map((j) => `\`${j.name}\``))} ${lpNoFields.length === 1 ? 'doesn\'t' : 'don\'t'} show a field list.`, `${lpNoFields.length === 1 ? 'Der Logpush-Job' : 'Die Logpush-Jobs'} ${some(lpNoFields.map((j) => `\`${j.name}\``))} ${lpNoFields.length === 1 ? 'zeigt' : 'zeigen'} keine Feldliste.`) : '',
@@ -874,21 +983,25 @@ export function evaluate(collection, opts = {}) {
     if (dnsAll && !direct && !otherZone && (tunnelRecs || product || originless)) why.push(t('All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products.', 'Alle Hostnamen hinter dem Proxy gehen an Cloudflare Tunnel, Workers oder andere Cloudflare-Produkte.'));
     else if (direct + otherZone) why.push(t(direct + otherZone === 1 ? 'One proxied record points to a direct origin.' : `${nf(direct + otherZone)} proxied records point to direct origins.`, direct + otherZone === 1 ? 'Ein Eintrag hinter dem Proxy zeigt auf einen direkten Origin.' : `${nf(direct + otherZone)} Einträge hinter dem Proxy zeigen auf direkte Origins.`));
     if (untestedCount) why.push(t(untestedCount === direct ? `There is no measurement and no test for ${direct === 1 ? 'it' : 'them'}.` : `${nf(untestedCount)} of them ${untestedCount === 1 ? 'has' : 'have'} no measurement and no test.`, untestedCount === direct ? 'Dafür gibt es weder eine Messung noch einen Test.' : `Für ${nf(untestedCount)} davon gibt es weder eine Messung noch einen Test.`));
-    if (parts.length && !evidence.originTestsComplete) why.push(t('Some origin paths, such as Worker calls or load balancer pools, have no test.', 'Einige Wege zum Origin, etwa Worker-Aufrufe oder Load-Balancer-Pools, sind nicht getestet.'));
-    if (offerOpen.length) why.push(t(`Nothing measured shows that Cloudflare offers post-quantum key agreement to the origins of ${zn(offerOpen)}.`, `Keine Messung zeigt, dass Cloudflare den Origins von ${zn(offerOpen)} Post-Quanten-Schlüsselaustausch anbietet.`));
+    const workerFails = uniq([...workerInfo.keys()].flatMap((z) => workerHosts(z, 'fail')));
+    if (workerFails.length) why.push(t(`Workers call ${nf(workerFails.length)} outside ${workerFails.length === 1 ? 'host that doesn\'t' : 'hosts that don\'t'} support X25519MLKEM768.`, `Workers rufen ${nf(workerFails.length)} ${workerFails.length === 1 ? 'externen Host auf, der X25519MLKEM768 nicht unterstützt' : 'externe Hosts auf, die X25519MLKEM768 nicht unterstützen'}.`));
+    if (openPathZones.length) why.push(t('Some origin paths, such as Worker calls or load balancer pools, have no test.', 'Einige Wege zum Origin, etwa Worker-Aufrufe oder Load-Balancer-Pools, sind nicht getestet.'));
+    if (kexOpen.length) why.push(t('No measured connection to an origin used X25519MLKEM768.', 'Keine gemessene Verbindung zu einem Origin nutzte X25519MLKEM768.'));
     if (gapWhy(3)) why.push(gapWhy(3));
     const o4 = checks.find((c) => c.id === 'O4');
     const stat = noneDirect.length ? t(`${noneDirect.length} ${noneDirect.length === 1 ? 'origin' : 'origins'} without TLS or with RSA`, `${noneDirect.length} Origins ohne TLS oder mit RSA`)
-      : weakModeDirect.length || weakOver.length ? t('Origins without TLS', 'Origins ohne TLS')
+      : weakModeDirect.length ? t('Origins without TLS', 'Origins ohne TLS')
       : o4 && o4.status === 'Red' ? t('PQ required, but an origin lacks it', 'PQ verlangt, aber ein Origin kann es nicht')
       : failed.length ? t(`${failed.length} ${failed.length === 1 ? 'origin' : 'origins'} failed the origin test`, `${failed.length} Origins ohne bestandenen Test`)
       : classicalHosts.length ? t(`${classicalHosts.length} ${classicalHosts.length === 1 ? 'origin' : 'origins'} without post-quantum`, `${classicalHosts.length} Origins ohne Post-Quanten`)
+      : workerFails.length ? t(`${workerFails.length} Worker ${workerFails.length === 1 ? 'destination' : 'destinations'} without post-quantum`, `${workerFails.length} Worker-${workerFails.length === 1 ? 'Ziel' : 'Ziele'} ohne Post-Quanten`)
+      : weakOver.length ? t('A rule turns off TLS to origins', 'Eine Regel schaltet TLS zu Origins aus')
       : draftHosts.length ? t(`${draftHosts.length} ${draftHosts.length === 1 ? 'origin' : 'origins'} on the draft group`, `${draftHosts.length} Origins mit der Entwurfsgruppe`)
       : kexOffEnt.length ? t(`Automatic key exchange off on ${kexOffEnt.length} ${kexOffEnt.length === 1 ? 'zone' : 'zones'}`, `Automatic Key Exchange aus auf ${kexOffEnt.length} ${kexOffEnt.length === 1 ? 'Zone' : 'Zonen'}`)
       : untestedCount ? t(`${nf(untestedCount)} of ${nf(direct)} direct origins untested`, `${nf(untestedCount)} von ${nf(direct)} Origins ungetestet`)
       : gaps[3].length ? t('Origin settings not readable', 'Origin-Einstellungen nicht lesbar')
-      : parts.length && !evidence.originTestsComplete ? t('Origin paths without a test', 'Wege zum Origin ohne Test')
-      : offerOpen.length ? t('Offer to origins not confirmed', 'Angebot an Origins nicht belegt')
+      : openPathZones.length ? t('Origin paths without a test', 'Wege zum Origin ohne Test')
+      : kexOpen.length ? t('No measured PQ connection to an origin', 'Keine PQ-Verbindung zum Origin gemessen')
       : direct ? t(`${nf(direct)} direct ${direct === 1 ? 'origin' : 'origins'} with evidence`, `${nf(direct)} direkte Origins belegt`)
       : otherTests.length ? t(`${otherTests.length} origin ${otherTests.length === 1 ? 'target' : 'targets'} tested`, `${otherTests.length} Origin-Ziele getestet`)
       : t('No direct origins', 'Keine direkten Origins');
@@ -955,18 +1068,19 @@ export function evaluate(collection, opts = {}) {
   const scoring = {};
   const redArea1 = st[1] === 'Red', redArea3 = st[3] === 'Red';
   if (redArea1 || redArea3) {
-    const offShare = totalVisitorTls ? sum(tls13Off.concat(zones.filter((z) => arr(z.radar).some((r) => /pq=false/.test(r)))).filter((z) => z.analytics && z.analytics.visitorTlsRequests).map((z) => z.analytics.visitorTlsRequests)) / totalVisitorTls : 0;
+    // The share of the traffic that the Red findings affect. Without analytics on a zone with a Red, or without any traffic,
+    // assume that the Red covers most of it. A failed read must not help.
+    const redZones = (area, not) => zones.filter((z) => checks.some((c) => c.area === area && c.status === 'Red' && c.id !== not && c.finding && arr(c.finding.zones).includes(z.name)));
+    const heavy = (zs) => zs.length > 0 && (!totalVisitorTls || zs.some((z) => !!z.analytics.error) || sum(zs.map((z) => z.analytics.visitorTlsRequests || 0)) / totalVisitorTls > 0.5);
     const originTotal = sum(zones.flatMap((z) => parseGroups(z.analytics && z.analytics.originGroups).filter((g) => g.g !== 'UNK').map((g) => g.n)));
-    // Without analytics on a zone with a Red, assume that the Red covers most traffic. A failed read must not help.
-    const blind = (zs) => zs.some((z) => !!z.analytics.error);
-    const redZones = (area) => zones.filter((z) => checks.some((c) => c.area === area && c.status === 'Red' && c.finding && arr(c.finding.zones).includes(z.name)));
+    // O3 names single hosts, so their share of the origin requests counts instead of the whole zone.
     const redOrigin = originTotal ? sum(noneDirect.map((h) => h.n)) / originTotal : 0;
-    scoring.redCoversMostTraffic = (redArea1 && (offShare > 0.5 || blind(redZones(1)))) || (redArea3 && (redOrigin > 0.5 || blind(redZones(3))));
+    scoring.redCoversMostTraffic = (redArea1 && heavy(redZones(1))) || (redArea3 && (redOrigin > 0.5 || heavy(redZones(3, 'O3')) || redZones(3).some((z) => !!z.analytics.error)));
   }
-  const { score, label, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount } = computeScore(areas, scoring);
-  const labelWord = { 'Ready': t('ready', 'bereit'), 'Mostly ready': t('mostly ready', 'weitgehend bereit'), 'Partly ready': t('partly ready', 'teilweise bereit'), 'Not ready': t('not ready', 'nicht bereit'), 'Not confirmed': t('not confirmed', 'nicht bestätigt') }[label];
+  const { score, label, minScore, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount } = computeScore(areas, scoring);
+  const labelWord = { 'Ready': t('ready', 'bereit'), 'Mostly ready': t('mostly ready', 'weitgehend bereit'), 'Partly ready': t('partly ready', 'teilweise bereit'), 'Not ready': t('not ready', 'nicht bereit'), 'Not fully verified': t('not fully verified', 'nicht vollständig belegt') }[label];
   const overall = totalVisitorTls ? Math.round((sum(withTraffic.map((z) => z.analytics.visitorPqShare * z.analytics.visitorTlsRequests)) / totalVisitorTls) * 10) / 10 : null;
-  const prev = opts.previousReport && opts.previousReport.meta ? opts.previousReport : null;
+  const prev = opts.previousReport && opts.previousReport.meta && typeof opts.previousReport.meta.collectedAt === 'string' ? { ...opts.previousReport, findings: arr(opts.previousReport.findings).filter((f) => f && typeof f.id === 'string'), areas: arr(opts.previousReport.areas).filter(Boolean) } : null;
   let delta = null;
   let history = [{ date: collection.collectedAt, score, label, runNumber: 1 }];
   if (prev) {
@@ -978,9 +1092,11 @@ export function evaluate(collection, opts = {}) {
     const base = (id) => (/^[A-Z]\d+/.exec(id) || [id])[0];
     // A finding that disappeared because its area or check can no longer be read isn't resolved.
     const lostRead = (f) => gaps[areaOf(f.id)] && gaps[areaOf(f.id)].length > 0;
-    const lostProof = (f) => curOpen.some((x) => x.status === 'Unverified' && base(x.id) === base(f.id));
+    // The suffix of an ID depends on the other findings, so an open finding with the same number means that it isn't resolved.
+    const lostProof = (f) => curOpen.some((x) => base(x.id) === base(f.id));
     const gone = prevOpen.filter((f) => !curIds.has(f.id));
-    const resolved = gone.filter((f) => !lostRead(f) && !lostProof(f)).map((f) => f.id);
+    // Other rules can drop a finding without any change in the account, so nothing counts as resolved then.
+    const resolved = (prev.meta.rulesVersion || null) !== RULES_VERSION ? [] : gone.filter((f) => !lostRead(f) && !lostProof(f)).map((f) => f.id);
     const stillOpen = curOpen.filter((f) => prevBy.has(f.id)).map((f) => f.id);
     const newFindings = curOpen.filter((f) => !prevBy.has(f.id)).map((f) => f.id);
     const prevAreas = new Map((prev.areas || []).map((a) => [a.id, a]));
@@ -1012,8 +1128,8 @@ export function evaluate(collection, opts = {}) {
     };
   }
 
-  const gapNote = unverifiedCount ? t(` Evidence is missing for ${unverifiedCount} of the ${scoredCount} scored areas.`, ` ${unverifiedCount === 1 ? 'Für einen' : `Für ${unverifiedCount}`} der ${scoredCount} bewerteten Bereiche fehlen Belege.`) : '';
-  const sum1 = (label === 'Not confirmed'
+  const gapNote = unverifiedCount ? t(` Evidence is missing for ${unverifiedCount} of the ${scoredCount} scored areas, so the score can be anywhere from ${minScore} to ${maxScore}.`, ` ${unverifiedCount === 1 ? 'Für einen' : `Für ${unverifiedCount}`} der ${scoredCount} bewerteten Bereiche fehlen Belege, daher kann der Score zwischen ${minScore} und ${maxScore} liegen.`) : '';
+  const sum1 = (label === 'Not fully verified'
     ? t(`${customer} scores ${score ?? 'no score'} of 100, and its readiness for post-quantum encryption is ${labelWord}.`, `${customer} erreicht ${score ?? 'keinen Wert'} von 100 Punkten, und die Bereitschaft für Post-Quanten-Verschlüsselung ist ${labelWord}.`)
     : t(`${customer} scores ${score ?? 'no score'} of 100 and is ${labelWord} for post-quantum encryption.`, `${customer} erreicht ${score ?? 'keinen Wert'} von 100 Punkten und ist ${labelWord} für Post-Quanten-Verschlüsselung.`)) + gapNote;
   const sum2 = withTraffic.length
@@ -1032,7 +1148,7 @@ export function evaluate(collection, opts = {}) {
   const rulesText = delta && delta.rulesChanged ? t(` The earlier report used other rules (${delta.previousRules || 'no version'} instead of ${RULES_VERSION}), so the two scores aren't directly comparable.`, ` Der frühere Bericht nutzte andere Regeln (${delta.previousRules || 'ohne Version'} statt ${RULES_VERSION}), daher sind die beiden Werte nicht direkt vergleichbar.`) : '';
   const sumDelta = delta && typeof delta.scoreDelta === 'number'
     ? (delta.scoreDelta > 0
-      ? t(` That is up ${delta.scoreDelta} points from ${delta.previousScore} on ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, with ${delta.resolved.join(', ')} resolved` : ''}.`, ` Das sind ${delta.scoreDelta} Punkte mehr als die ${delta.previousScore} Punkte vom ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, nachdem ${delta.resolved.join(', ')} behoben wurde` : ''}.`)
+      ? t(` That is up ${delta.scoreDelta} points from ${delta.previousScore} on ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, with ${list(delta.resolved)} resolved` : ''}.`, ` Das sind ${delta.scoreDelta} Punkte mehr als die ${delta.previousScore} Punkte vom ${date(delta.previousDate.slice(0, 10))}${delta.resolved.length ? `, nachdem ${list(delta.resolved)} behoben ${delta.resolved.length === 1 ? 'wurde' : 'wurden'}` : ''}.`)
       : delta.scoreDelta < 0
         ? t(` That is down ${Math.abs(delta.scoreDelta)} points from ${delta.previousScore} on ${date(delta.previousDate.slice(0, 10))}${dropText}.`, ` Das sind ${Math.abs(delta.scoreDelta)} Punkte weniger als die ${delta.previousScore} Punkte vom ${date(delta.previousDate.slice(0, 10))}${dropText}.`)
         : t(` The score is unchanged from ${date(delta.previousDate.slice(0, 10))}.`, ` Der Score ist unverändert gegenüber dem ${date(delta.previousDate.slice(0, 10))}.`))
@@ -1110,7 +1226,7 @@ export function evaluate(collection, opts = {}) {
     methodSources: radarTested.length ? ['S11'] : [],
     ...(Object.keys(scoring).length ? { scoring } : {}),
     zones: zoneRows,
-    facts: { score, label, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount, overallVisitorPq: overall, directOrigins: { total: direct, withEvidence: direct - untestedCount } },
+    facts: { score, label, minScore, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount, overallVisitorPq: overall, directOrigins: { total: direct, withEvidence: direct - untestedCount } },
     history,
     ...(delta ? { delta } : {}),
   };

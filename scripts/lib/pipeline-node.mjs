@@ -19,7 +19,7 @@ export function evaluateDir(dir, opts = {}) {
   // Origin tests run with OpenSSL outside the collector, one origin-<host>.txt per origin (see SKILL.md).
   // The IKE status of a third-party IPsec device goes into ipsec-<tunnel>.txt.
   const texts = (re) => fs.readdirSync(dir).filter((f) => re.test(f)).sort().map((f) => ({ name: f.replace(/^[a-z]+-|\.txt$/g, ''), text: read(path.join(dir, f)) }));
-  const originTests = texts(/^origin-.+\.txt$/).flatMap((f) => { const all = splitOriginTests(f.text); return all.length > 1 ? all : [f]; });
+  const originTests = texts(/^origin-.+\.txt$/).flatMap((f) => { const all = splitOriginTests(f.text); return all.length ? all.map((x) => ({ ...x, name: f.name })) : [f]; });
   const ipsecProofs = texts(/^ipsec-.+\.txt$/).flatMap((f) => { const all = splitIpsecProofs(f.text); return all.length ? all : [f]; });
   const supplied = originTests.length || ipsecProofs.length || opts.originTestsComplete ? { originTests, ipsecProofs } : {};
   let previousReport = opts.previousReport || null;

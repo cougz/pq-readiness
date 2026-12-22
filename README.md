@@ -32,7 +32,9 @@ Each run writes four files into `reports/<assessment>/`, which git ignores.
 
 - Every status follows from evidence, a measurement, a setting or a test output. A check without evidence is **Unverified**, never Green.
 - The score always comes with the number of areas that have evidence, for example "50 of 100, evidence for 3 of 5 areas".
-- An unverified check counts like the worst result it can have, so a missing permission never raises the score.
+- An area without evidence counts half, or zero if a setting couldn't be read, so a missing permission never raises the score. The report also shows the range that the missing results leave open.
+- **Ready** needs evidence for every area. If at least half of the areas have none, the label is **Not fully verified**.
+- The check lists the outside hosts that your Workers called in the last 7 days and tests them. Sign-ins from before 22 Dec 2026 lack the scope for this, so sign in again.
 - If the score drops, the summary names the findings behind it. It also says when the earlier report used other rules.
 
 The rules are in [`references/checks.md`](references/checks.md) and the scoring is in [`references/report-template.md`](references/report-template.md).

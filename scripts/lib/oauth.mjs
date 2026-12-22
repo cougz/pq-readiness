@@ -5,14 +5,14 @@
 export const AUTH_SERVER = 'https://mcp.cloudflare.com';
 
 // Read scopes the collector needs. The consent page lets the user untick any of them; a missing
-// scope only turns the matching checks into "Not checked".
+// scope only turns the matching checks into Unverified.
 export const READ_SCOPES = [
   'offline_access', 'user:read', 'user-details.read', 'account:read', 'account-settings.read', 'account-analytics.read',
   'account-ssl-and-certificates.read', 'account-security-center-insights.read', 'argotunnel.read', 'teams.read',
   'teams-connector-cloudflared.read', 'access-certificate.read', 'magic-wan.read', 'magic-transit.read',
   'zone.read', 'zone-settings.read', 'ssl-and-certificates.read', 'dns.read', 'analytics.read', 'config-settings.read',
   'origin.read', 'transform-rules.read', 'zone-transform-rules.read', 'zone-waf.read', 'page-rules.read',
-  'load-balancers.read', 'workers-routes.read', 'logs.read', 'cache-settings.read', 'radar.read',
+  'load-balancers.read', 'workers-routes.read', 'workers-scripts.metadata_read', 'logs.read', 'cache-settings.read', 'radar.read',
 ];
 
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

@@ -45,6 +45,7 @@ export const STATUS_ICON = {
   Green: '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="m4.8 8.2 2.1 2.1 4.3-4.5" fill="none"/></svg>',
   Amber: '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6 15 14H1L8 1.6Z"/><path d="M8 6.2v3.6M8 11.9h.01" fill="none"/></svg>',
   Red: '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.2" y="1.2" width="13.6" height="13.6" rx="2"/><path d="m5.2 5.2 5.6 5.6m0-5.6-5.6 5.6" fill="none"/></svg>',
+  Unverified: '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9 15.1 8 8 15.1.9 8 8 .9Z"/><path d="M6.3 6.4a1.75 1.75 0 1 1 2.6 1.5c-.6.35-.9.65-.9 1.2M8 11.3h.01" fill="none"/></svg>',
   Info: '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 7.2v4.3M8 4.6h.01" fill="none"/></svg>',
   'Not checked': '<svg class="si" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.6" stroke-dasharray="2 2"/></svg>',
 };

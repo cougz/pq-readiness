@@ -2,26 +2,26 @@
 
 > Read-only assessment of Cloudflare settings, collected on 22 Dec 2026. Rules version 2026-12-22. Code set every status, the score, the findings and the actions. Only the summary may be written by AI.
 
-- **Readiness score** 50 / 100, Not confirmed. Evidence for 1 of 4 areas. Unverified checks count like the worst result they can have. With evidence for all of them, the score can reach 75.
+- **Readiness score** 63 / 100, Not fully verified. Evidence for 2 of 4 areas. An area without evidence counts half, or zero if a setting couldn't be read. With all results, the score is between 38 and 88.
 - **Account** Example AG Production (Enterprise, Free), 4 zones
 - **Collected** 22 Dec 2026, Analytics window 24 hours
-- **Prepared by** Example Partner GmbH
+- **Prepared by** Example Partner
 - **Visitor post-quantum share overall** 92.5%
 
 ## Summary
 
-Example AG scores 50 of 100, and its readiness for post-quantum encryption is not confirmed. Evidence is missing for 3 of the 4 scored areas. Every tested hostname offers X25519MLKEM768, and 65 to 93% of TLS requests per zone used it in the last 24 hours. example.org requires post-quantum key agreement to origins (compliance mode `pqh`), and some targets there have no test. Testing them is the first step.
+Example AG scores 63 of 100, and its readiness for post-quantum encryption is not fully verified. Evidence is missing for 2 of the 4 scored areas, so the score can be anywhere from 38 to 88. Every tested hostname offers X25519MLKEM768, and 65 to 93% of TLS requests per zone used it in the last 24 hours. No action is due this week.
 
 ## Status by area
 
 | # | Area | Status | Result | Reason |
 |---|---|---|---|---|
-| 1 | Visitor connection | Amber | 65 to 93% post-quantum per zone | Every zone supports TLS 1.3. In the last 24 hours, 90.6% of TLS requests on example.org, 64.9% of TLS requests on example.io and 92.6% of TLS requests on example.com used X25519MLKEM768. Radar found post-quantum support on all 12 hostnames it tested. |
+| 1 | Visitor connection | Green | 65 to 93% post-quantum per zone | Every zone supports TLS 1.3. In the last 24 hours, 90.6% of TLS requests on example.org, 64.9% of TLS requests on example.io and 92.6% of TLS requests on example.com used X25519MLKEM768. Radar found post-quantum support on all 12 hostnames it tested. |
 | 2 | Edge certificates | Info | 48 certificates to reissue by 15 Jan | The zones have no uploaded or Keyless certificates. Cloudflare plans to reissue the 48 managed ECDSAWithSHA256 certificates on P-384 by 15 Jan 2027. |
-| 3 | Origin connection | Unverified | Origin paths without a test | All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products. Some origin paths, such as Worker calls or load balancer pools, have no test. Nothing measured shows that Cloudflare offers post-quantum key agreement to the origins of example.io and example.com. |
+| 3 | Origin connection | Amber | 1 Worker destination without post-quantum | All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products. Workers call 1 outside host that doesn't support X25519MLKEM768. No measured connection to an origin used X25519MLKEM768. |
 | 4 | Origin authentication | Info | Not needed for today's origins | Authenticated Origin Pulls is off and the Custom Origin Trust Store is empty. All origins are Tunnel or Cloudflare products, so neither is needed today. |
 | 5 | Cloudflare One | Unverified | MASQUE everywhere, 2 IPsec tunnels to check | The tunnel runs cloudflared 2026.10.3. Every device profile uses MASQUE. Nothing shows the key agreement of 2 IPsec tunnels. |
-| 6 | Visibility and policy | Unverified | Logpush fields not verified | The Logpush jobs of example.org, example.io, example.com and example.net couldn't be checked with read access. No rule uses the key exchange field yet. |
+| 6 | Visibility and policy | Unverified | Logpush fields not verified | The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access. No rule uses the key exchange field yet. |
 | 7 | DNS | Info | DNSSEC on 2 of 4 zones | example.io and example.com sign with DNSSEC algorithm 13. example.org and example.net have DNSSEC off. |
 
 ## Measured in the last 24 hours
@@ -37,27 +37,22 @@ Example AG scores 50 of 100, and its readiness for post-quantum encryption is no
 - Every zone supports TLS 1.3 and Encrypted Client Hello.
 - No zone accepts TLS 1.0 or 1.1.
 - The zones have no uploaded or Keyless certificates, so the 2027 browser deadlines need no work there.
-- Automatic key exchange is on for example.org, example.io and example.com. The scan has no public origin to test there. example.net has no proxied web records and isn't part of this check.
+- Automatic key exchange is on for example.org, where the scan has no public origin to test.
 - The tunnel `office-tunnel` runs cloudflared 2026.10.3 with 8 connections. This version uses post-quantum key agreement by default.
 - Every device profile uses MASQUE, the post-quantum tunnel protocol of the Cloudflare One Client.
 - Gateway TLS decryption is on and uses post-quantum key agreement on TLS 1.3. FIPS mode would keep it.
 
 ## Action plan
 
-### This week
-
-1. Run the origin test against every target of example.org, because `pqh` is on. (finding O4)
-
 ### This quarter
 
-1. Remove the static RSA cipher suites on example.net. (finding V6)
-2. Confirm that Cloudflare offers X25519MLKEM768 to the origins of example.io and example.com. (finding O8)
-3. List the outside APIs that the Workers call, and run the origin test against them. (finding O6)
-4. Collect the IKE status of branch-1 and branch-2 and check that it shows ML-KEM. (finding Z3)
-5. Check in the dashboard that the Logpush jobs send both key exchange fields. (finding L1u)
-6. Find and update the clients behind 1 request with TLS 1.2 or older on example.io. (finding V3)
-7. After 15 Jan 2027, rerun the assessment and confirm that the managed certificates use P-384. (finding C2)
-8. Add `--pq` on cloudflared 2026.12.2+ to test ML-DSA-44 certificates in beta and remove the classical fallback. (finding Z1)
+1. Ask the operators of legacy.partner.example for X25519MLKEM768. (finding O6)
+2. Confirm that Cloudflare uses X25519MLKEM768 to the origins of example.io and example.com. (finding O2)
+3. Collect the IKE status of branch-1 and branch-2 and check that it shows ML-KEM. (finding Z3)
+4. Check in the dashboard that the Logpush jobs send both key exchange fields. (finding L1u)
+5. Find and update the clients behind 1 request with TLS 1.2 or older on example.io. (finding V3)
+6. After 15 Jan 2027, rerun the assessment and confirm that the managed certificates use P-384. (finding C2)
+7. Add `--pq` on cloudflared 2026.12.2+ to test ML-DSA-44 certificates in beta and remove the classical fallback. (finding Z1)
 
 ### Programme
 
@@ -76,64 +71,40 @@ Example AG scores 50 of 100, and its readiness for post-quantum encryption is no
 
 ## Findings
 
-### O4 · Amber · Origin connection
+### O6 · Amber · Origin connection
 
-example.org requires post-quantum key agreement to origins (compliance mode `pqh`), and some targets there have no test.
+Workers call legacy.partner.example, and this host doesn't support X25519MLKEM768.
 
-- **Evidence** Configured
-- **Zones** example.org
-- **Why it matters** No target is known to fail. A target without a hybrid group on TLS 1.3 would fail with error 525.
-- **Fix** Run the origin test against every origin and every outside service that the Workers call. Watch for error 525 until then.
+- **Evidence** Measured
+- **Zones** example.com
+- **Why it matters** These calls get only classical key agreement. With `pqh`, a call to such a host can fail with error 525.
+- **Fix** Ask the operator of each host for TLS 1.3 with X25519MLKEM768, then test again.
 - **Owner** customer
 - **Partner service** Origin PQ upgrade
-- **Sources** [S3](https://developers.cloudflare.com/ssl/origin-configuration/automatic-key-exchange/), [S4](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-to-origin/)
-
-### V6 · Amber · Visitor connection
-
-example.net uses Cloudflare's default cipher list, which includes suites with static RSA key exchange for TLS 1.2.
-
-- **Evidence** Configured
-- **Zones** example.net
-- **Why it matters** Static RSA key exchange has no forward secrecy. It affects only clients on TLS 1.2 and doesn't change TLS 1.3 key agreement.
-- **Fix** Set the cipher suites to Modern or Compatible, which needs Advanced Certificate Manager. Where no client needs TLS 1.2, a minimum TLS version of 1.3 has the same effect.
-- **Owner** customer
-- **Partner service** Edge certificate migration
-- **Sources** [S18](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/minimum-tls/), [S27](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/cipher-suites/recommendations/)
+- **Sources** [S3](https://developers.cloudflare.com/ssl/origin-configuration/automatic-key-exchange/), [S11](https://radar.cloudflare.com/post-quantum)
 
 ### L1u · Unverified · Visibility and policy
 
-The Logpush jobs of example.org, example.io, example.com and example.net couldn't be checked with read access.
+The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access.
 
-- **Evidence** Missing
-- **Zones** example.org, example.io, example.com, example.net
+- **Evidence** Not measured
+- **Zones** example.org, example.io, example.com
 - **Why it matters** Cloudflare shows Logpush jobs only to access that may also change them. This assessment stays read-only and doesn't ask for that.
 - **Fix** Open Logpush in the dashboard and check that each HTTP requests job sends `ClientTLSKeyExchangeGroup` and `OriginTLSKeyExchangeGroup`.
 - **Owner** customer
 - **Partner service** Visibility setup
 - **Sources** [S10](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/http_requests/), [S25](https://developers.cloudflare.com/logs/logpush/permissions/)
 
-### O6 · Unverified · Origin connection
+### O2 · Unverified · Origin connection
 
-9 hostnames point to Workers through `100::` records, 1 on example.org, 1 on example.io and 7 on example.com. The API doesn't show which outside services these Workers call.
+Automatic key exchange is on for example.io and example.com, but no measured connection to an origin there used X25519MLKEM768. example.io and example.com have no public origin that the scan can test.
 
-- **Evidence** Missing
-- **Zones** example.org, example.io, example.com
-- **Why it matters** Automatic key exchange doesn't scan these paths, or scans them with a different SNI. Worker `fetch()` calls follow the zone setting in O2.
-- **Fix** List each pool endpoint, override target and outside API that the Workers call, and run the origin test against each one. Add the outputs to the next assessment and confirm that the list is complete.
-- **Owner** customer
-- **Partner service** Origin PQ upgrade
-- **Sources** [S3](https://developers.cloudflare.com/ssl/origin-configuration/automatic-key-exchange/)
-
-### O8 · Unverified · Origin connection
-
-Nothing measured shows that Cloudflare offers X25519MLKEM768 to the origins of example.io and example.com. example.io and example.com have no public origin that Automatic key exchange can scan, so the scan can't save a preference there.
-
-- **Evidence** Inferred
+- **Evidence** Not measured
 - **Zones** example.io, example.com
-- **Why it matters** Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls. The API doesn't show whether a preference exists.
-- **Fix** Keep Automatic key exchange on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.
+- **Why it matters** The setting alone proves nothing. The scan skips Tunnel, Workers and private addresses, and the API doesn't show its result. Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls.
+- **Fix** Keep the setting on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.
 - **Owner** customer
-- **To confirm** A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms the offer.
+- **To confirm** A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms it.
 - **Partner service** Origin PQ upgrade
 - **Sources** [S3](https://developers.cloudflare.com/ssl/origin-configuration/automatic-key-exchange/), [S10](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/http_requests/)
 
@@ -141,7 +112,7 @@ Nothing measured shows that Cloudflare offers X25519MLKEM768 to the origins of e
 
 Nothing shows which key agreement the IPsec tunnels branch-1 and branch-2 use. The API doesn't return it.
 
-- **Evidence** Missing
+- **Evidence** Not measured
 - **Why it matters** IPsec uses ML-KEM only when the branch device and its firmware support it.
 - **Fix** Compare each device with Cloudflare's list of tested vendors. Then copy the status of the established IKE tunnel from the device and add it to the next assessment. It has to name ML-KEM-768 or ML-KEM-1024.
 - **Owner** customer
@@ -164,7 +135,7 @@ The tunnel `office-tunnel` is healthy, with 8 connections on cloudflared 2026.10
 Authenticated Origin Pulls is off on every zone.
 
 - **Evidence** Configured
-- **Why it matters** All origins are Tunnel or Cloudflare products, so it isn't needed today.
+- **Why it matters** All origins are or Cloudflare products, so it isn't needed today.
 - **Fix** No action needed.
 - **Owner** customer
 - **Partner service** Crypto inventory and PQ roadmap
@@ -228,6 +199,18 @@ No rule uses the field `cf.tls_client_key_exchange_group`.
 - **Owner** none
 - **Sources** [S10](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/http_requests/)
 
+### O4 · Info · Origin connection
+
+example.org requires post-quantum key agreement to origins (compliance mode `pqh`). The assessment found no target there.
+
+- **Evidence** Configured
+- **Zones** example.org
+- **Why it matters** Cloudflare offers origins only hybrid groups on TLS 1.3.
+- **Fix** No action needed. Test every new origin before you add it.
+- **Owner** customer
+- **Partner service** Origin PQ upgrade
+- **Sources** [S3](https://developers.cloudflare.com/ssl/origin-configuration/automatic-key-exchange/), [S4](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-to-origin/)
+
 ### V3 · Info · Visitor connection
 
 In the last 24 hours, example.io received 4 TLS 1.2 requests. Cloudflare blocked or challenged 3 of 4 requests.
@@ -250,6 +233,18 @@ In the last 24 hours, example.io received 4 TLS 1.2 requests. Cloudflare blocked
 - **Fix** No client needs an update.
 - **Owner** customer
 - **Sources** [S21](https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/), [S28](https://developers.cloudflare.com/waf/analytics/security-analytics/)
+
+### V6 · Info · Visitor connection
+
+example.net uses Cloudflare's default cipher list, which includes suites with static RSA key exchange for TLS 1.2.
+
+- **Evidence** Configured
+- **Zones** example.net
+- **Why it matters** Static RSA key exchange has no forward secrecy. It affects only clients on TLS 1.2 and doesn't change TLS 1.3 key agreement.
+- **Fix** Set the cipher suites to Modern or Compatible, which needs Advanced Certificate Manager. Where no client needs TLS 1.2, a minimum TLS version of 1.3 has the same effect.
+- **Owner** customer
+- **Partner service** Edge certificate migration
+- **Sources** [S18](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/minimum-tls/), [S27](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/cipher-suites/recommendations/)
 
 ### V8 · Info · Visitor connection
 
@@ -283,7 +278,7 @@ Cloudflare manages the Gateway CA. It uses ECDSAWithSHA256 and is valid until 30
 
 A partner engineer ran the collector through the Cloudflare API MCP server.
 
-The collector `scripts/collect.js`, version 2026-12-22a, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.
+The collector `scripts/collect.js`, version 2026-12-22b, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.
 
 Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 12 busiest proxied hostnames.
 

@@ -6,7 +6,7 @@ import { READ_SCOPES } from '../../scripts/lib/oauth.mjs';
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const TOKEN_PERMS = [
-  ['Account', 'Account Settings Read, Account Analytics Read, Account: SSL and Certificates Read, Cloudflare Tunnel Read, Zero Trust Read, Magic WAN Read, Account Security Center Insights Read'],
+  ['Account', 'Account Settings Read, Account Analytics Read, Account: SSL and Certificates Read, Cloudflare Tunnel Read, Zero Trust Read, Magic WAN Read, Account Security Center Insights Read, Workers Metadata Read-Only'],
   ['Zone', 'Zone Read, Zone Settings Read, SSL and Certificates Read, DNS Read, Analytics Read, Config Settings Read, Origin Read, Transform Rules Read, Zone WAF Read, Load Balancers Read, Workers Routes Read'],
   ['User', 'User Details Read, for the Radar post-quantum test'],
 ];
@@ -84,7 +84,7 @@ export function appPage({ email, error }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Post-quantum readiness check</title><meta name="robots" content="noindex"><style>${CSS}</style></head>
 <body><div class="page">
-<header class="top"><span class="brand">${CLOUD}<i></i>PQ readiness</span><span class="who"><span>${esc(email)}</span><a href="#reports">My reports</a><a href="/cdn-cgi/access/logout">Sign out</a></span></header>
+<header class="top"><span class="brand">${CLOUD}<i></i>PQ readiness</span><span class="who"><span>${esc(email)}</span><a href="#reports">My reports</a><button type="button" class="lnk" id="signout">Sign out</button></span></header>
 <section class="hero"><div><span class="eyebrow">Read-only assessment</span><h1>How ready is your account for post-quantum encryption?</h1>
 <p>Connect a Cloudflare account. The check reads your settings, certificates and traffic, changes nothing, and shows what already works and what to do next.</p></div>${loadingMark('ap')}</section>
 ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : ''}
@@ -113,9 +113,9 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
     <div class="grid2">
       <div><label class="f">Origin tests<textarea class="in" id="originTests" spellcheck="false" placeholder="Origin PQ test  target=203.0.113.10:443  sni=www.example.com ..."></textarea></label>
         <p>Run <a href="https://github.com/cougz/pq-readiness/blob/main/scripts/origin-test.sh" target="_blank" rel="noopener"><code>scripts/origin-test.sh</code></a> with the content of the DNS record and the hostname. Paste one or more full outputs.</p>
-        <label class="row" style="flex-wrap:nowrap"><input type="checkbox" id="originTestsComplete"><span>I listed every target that Workers, load balancers, Spectrum and Origin Rules reach, and these tests cover all of them.</span></label></div>
+        <label class="row" style="flex-wrap:nowrap"><input type="checkbox" id="originTestsComplete"><span>I listed every target that Workers, load balancers, Spectrum and Origin Rules reach, and these tests cover all of them. This counts only if every test has a result.</span></label></div>
       <div><label class="f">IPsec status<textarea class="in" id="ipsecProofs" spellcheck="false" placeholder="tunnel=branch-1"></textarea></label>
-        <p>For each tunnel, write <code>tunnel=&lt;name&gt;</code> and paste the status of the established IKE tunnel from the device below it. Remove keys and passwords first.</p></div>
+        <p>For each tunnel, write <code>tunnel=&lt;name&gt;</code> and paste the status of that one established IKE tunnel from the device below it. Remove keys and passwords first.</p></div>
     </div></details>
   <div class="row" style="margin-top:22px"><button class="btn" id="run">Run the assessment</button><button class="btn ghost" id="disconnect" type="button">Disconnect account</button></div>
 </section>
@@ -148,7 +148,8 @@ $('#customer').addEventListener('input',()=>{$('#customer').dataset.edited='1'})
 $('#all').onclick=()=>document.querySelectorAll('#zones input').forEach((c,i)=>c.checked=i<50);$('#none').onclick=()=>document.querySelectorAll('#zones input').forEach(c=>c.checked=false);
 document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>setLang(b.dataset.v));
 $('#tokenForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('/auth/token',{method:'POST',body:JSON.stringify({token:$('#token').value.trim()})});$('#token').value='';await loadSession()}catch(err){alert(err.message)}b.disabled=false});
-$('#disconnect').onclick=async()=>{await api('/api/logout',{method:'POST',body:'{}'});location.href='/'};
+// Ends only the session of this tool. The Cloudflare Access session also covers other apps, so it stays.
+$('#disconnect').onclick=$('#signout').onclick=async()=>{await api('/api/logout',{method:'POST',body:'{}'});location.href='/'};
 $('#run').onclick=async()=>{const zones=[...document.querySelectorAll('#zones input:checked')].map(c=>c.value);if(zones.length>50){alert('Pick at most 50 zones.');return}
  $('#run').disabled=true;const prev=reportsCache.find(r=>r.accountId===$('#account').value);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({accountId:$('#account').value,zones,lang,customer:$('#customer').value,preparedBy:$('#preparedBy').value,originTests:$('#originTests').value,ipsecProofs:$('#ipsecProofs').value,originTestsComplete:$('#originTestsComplete').checked,previousRunId:(retestPrev||(prev&&prev.id)||undefined)})});follow(r.id)}catch(e){alert(e.message);$('#run').disabled=false}};
 const ORDER=['collect','evaluate','narrate','render','done'];

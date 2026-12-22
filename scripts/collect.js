@@ -3,7 +3,7 @@
 // plus POST /graphql for analytics queries. It never changes a setting.
 // Before running, set ACCOUNT_ID. The MCP server caps each result at about 6,000 tokens, so the output is
 // compact and zones run in batches: rerun with ZONE_OFFSET = batch.nextOffset and SKIP_ACCOUNT = true
-// until batch.nextOffset is null.
+// until batch.nextOffset is null. ZONE_LIMIT = 0 returns only the account block.
 async () => {
   const ACCOUNT_ID = "__ACCOUNT_ID__";
   const ZONE_NAMES = [];        // optional filter, for example ["example.com"]. Empty means all zones.
@@ -89,7 +89,7 @@ async () => {
   };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22a", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22b", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -172,13 +172,14 @@ async () => {
       } else Z.edgeCerts = fail(packs);
 
       const [custom, keyless, aopSet, aopZone, aopHost, cots, clientCerts, chList, hsMin, hsCiph] = await Promise.all([
-        get(P + "/custom_certificates", { per_page: 50 }), get(P + "/keyless_certificates"), get(P + "/origin_tls_client_auth/settings"),
+        pageAll(P + "/custom_certificates", { per_page: 50 }, 5), get(P + "/keyless_certificates"), get(P + "/origin_tls_client_auth/settings"),
         get(P + "/origin_tls_client_auth"), get(P + "/origin_tls_client_auth/hostnames/certificates"), get(P + "/acm/custom_trust_store", { per_page: 50 }),
         get(P + "/client_certificates", { per_page: 50, status: "active" }), get(P + "/custom_hostnames", { per_page: 50 }),
         get(P + "/hostnames/settings/min_tls_version"), get(P + "/hostnames/settings/ciphers"),
       ]);
       const certInfo = (c) => ({ issuer: c.issuer, signature: c.signature, status: c.status, expires: c.expires_on });
       Z.customCerts = val(custom, (r) => r.map((c) => ({ hosts: (c.hosts || []).slice(0, 5), issuer: c.issuer, signature: c.signature, bundle: c.bundle_method, expires: c.expires_on, status: c.status, keyless: !!c.keyless_server })));
+      if (custom.partial) Z.customCertsPartial = true;
       Z.keyless = val(keyless, (r) => r.map((k) => ({ name: k.name, host: k.host, status: k.status, enabled: k.enabled })));
       Z.aop = { zoneEnabled: val(aopSet, (r) => r.enabled), zoneCerts: val(aopZone, (r) => r.map(certInfo)), hostnameCerts: val(aopHost, (r) => r.map(certInfo)) };
       Z.customOriginTrustStore = val(cots, (r) => r.map(certInfo));
@@ -194,12 +195,17 @@ async () => {
 
       // DNS: classify every proxied web record by origin type
       const hostClass = {};
+      // DNS uses the most specific record, so a hostname without its own record belongs to the closest wildcard.
+      const recordOf = (h) => { h = String(h).toLowerCase().replace(/:\d+$/, ""); if (hostClass[h]) return h; const l = h.split("."); for (let i = 1; i < l.length - 1; i++) { const w = "*." + l.slice(i).join("."); if (hostClass[w]) return w; } return null; };
       let radarCandidates = [];
-      const dns = await pageAll(P + "/dns_records", { per_page: 500 }, 10);
+      const dns = await pageAll(P + "/dns_records", { per_page: 500 }, 40);
       if (dns.ok) {
         const recs = dns.result;
         const web = recs.filter((d) => ["A", "AAAA", "CNAME"].includes(d.type) && !SKIP_DNS.test(d.name));
         const proxied = web.filter((d) => d.proxied);
+        // A CNAME to another proxied record of the zone leads to the origin of that record.
+        const byName = Object.fromEntries(proxied.map((d) => [d.name, d]));
+        const end = (d) => { let e = d; for (let i = 0; i < 8 && e.type === "CNAME"; i++) { const n = byName[String(e.content).toLowerCase().replace(/\.$/, "")]; if (!n || n === d) break; e = n; } return e; };
         const classOf = (d) => {
           if (d.type === "CNAME" && /cfargotunnel\.com\.?$/i.test(d.content)) return "tunnel";
           if (d.type !== "CNAME" && ORIGINLESS.test(d.content)) return "originless";
@@ -209,7 +215,7 @@ async () => {
           return "direct";
         };
         const byClass = {};
-        for (const d of proxied) { const c = classOf(d); hostClass[d.name] = c; (byClass[c] = byClass[c] || []).push(d); }
+        for (const d0 of proxied) { const e = end(d0), d = { name: d0.name, type: e.type, content: e.content }; const c = classOf(d); hostClass[d.name] = c; (byClass[c] = byClass[c] || []).push(d); }
         const list = (c, n) => (byClass[c] || []).map((d) => d.name + " " + d.type + " " + d.content).slice(0, n);
         Z.dns = {
           total: recs.length, partial: !!dns.partial, proxiedWeb: proxied.length,
@@ -251,6 +257,7 @@ async () => {
         return { name: j.name, dataset: j.dataset, enabled: j.enabled, tlsFields: fields.filter((f) => /TLS|SSL/i.test(f)), fieldsKnown: fields.length > 0 };
       }));
       Z.workerRoutes = val(wr, (r) => r.length);
+      Z.workerScripts = val(wr, (r) => [...new Set(r.map((x) => x.script).filter(Boolean))].slice(0, 50));
 
       // Analytics: both TLS legs, measured
       const gq = await call("POST", "/graphql", null, { query: GQL, variables: { z: id, s: start.toISOString(), e: end.toISOString() } });
@@ -262,7 +269,7 @@ async () => {
         const tlsReq = cl.filter((x) => x.p && x.p !== "none");
         const totalTls = tlsReq.reduce((a, x) => a + x.n, 0);
         const sum = (f) => tlsReq.filter(f).reduce((a, x) => a + x.n, 0);
-        const oh = (d.originHosts || []).map((h) => ({ host: h.dimensions.clientRequestHTTPHost, g: h.dimensions.originTlsKeyExchangeGroup || "(empty)", n: h.count, cls: hostClass[String(h.dimensions.clientRequestHTTPHost).replace(/:\d+$/, "")] || "notInDns" }));
+        const oh = (d.originHosts || []).map((h) => ({ host: h.dimensions.clientRequestHTTPHost, g: h.dimensions.originTlsKeyExchangeGroup || "(empty)", n: h.count, cls: hostClass[recordOf(h.dimensions.clientRequestHTTPHost)] || "notInDns" }));
         const notPq = new Set(oh.filter((h) => !isPQ(h.g)).map((h) => h.host));
         const pqHosts = [...new Set(oh.filter((h) => isPQ(h.g) && !notPq.has(h.host)).map((h) => h.host))];
         let hostsCut = oh.length >= 500;
@@ -282,6 +289,8 @@ async () => {
           originNoneHosts: cut(oh.filter((h) => h.g === "NONE"), 25),
           legacyTlsHosts: (d.legacyHosts || []).slice(0, 8).map((h) => h.dimensions.clientRequestHTTPHost + " " + h.dimensions.clientSslProtocol + " " + h.count),
         };
+        const wild = [...new Set(oh.map((h) => h.host))].map((h) => [h, recordOf(h)]).filter(([, w]) => w && w[0] === "*" && ["direct", "otherZone"].includes(hostClass[w]));
+        Z.analytics.wildcardHosts = wild.slice(0, 40).map(([h, w]) => h + " " + w);
         Z.analytics.originHostsCut = hostsCut || pqHosts.length > 40;
         if (sum((x) => /TLSv1(\.[012])?$/.test(x.p) || isDraft(x.g))) {
           const ask = async (bots) => {
@@ -321,12 +330,13 @@ async () => {
   if (!SKIP_ACCOUNT) {
     const A = "/accounts/" + ACCOUNT_ID;
     const [tun, devDef, devPol, ipsec, gre, gw, gwCerts, mtls, accessCerts, insights] = await Promise.all([
-      get(A + "/cfd_tunnel", { is_deleted: false, per_page: 100 }), get(A + "/devices/policy"), get(A + "/devices/policies"),
+      pageAll(A + "/cfd_tunnel", { is_deleted: false, per_page: 100 }, 10), get(A + "/devices/policy"), get(A + "/devices/policies"),
       get(A + "/magic/ipsec_tunnels"), get(A + "/magic/gre_tunnels"), get(A + "/gateway/configuration"), get(A + "/gateway/certificates"),
       get(A + "/mtls_certificates"), get(A + "/access/certificates"), get(A + "/security-center/insights", { per_page: 500 }),
     ]);
     const acctOut = {};
     acctOut.tunnels = val(tun, (r) => r.map((t) => t.name + " " + t.status + " conns=" + (t.connections || []).length + " versions=" + [...new Set((t.connections || []).map((c) => c.client_version))].join(",")));
+    if (tun.partial) acctOut.tunnelsPartial = true;
     acctOut.deviceDefaultProfile = val(devDef, (r) => ({ tunnelProtocol: r.tunnel_protocol, mode: r.service_mode_v2 && r.service_mode_v2.mode }));
     acctOut.deviceProfiles = val(devPol, (r) => r.map((p) => (p.name || "Default") + ":" + p.tunnel_protocol + (p.enabled === false ? ":disabled" : "")));
     acctOut.ipsecTunnels = val(ipsec, (r) => (r.ipsec_tunnels || []).map((t) => ({ name: t.name, applianceSite: !!t.cf1_site_id })));
@@ -339,6 +349,38 @@ async () => {
         (ipsec.result.ipsec_tunnels || []).forEach((t, i) => { if (t.cf1_site_id) acctOut.ipsecTunnels[i].applianceVersions = bySite[t.cf1_site_id] || []; });
       }
     }
+    // Worker destinations: which hosts each script called in the last 7 days, and whether they support PQ.
+    const WQ = "query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){"
+      + "active:workersInvocationsAdaptive(limit:1000,filter:{datetime_geq:$s,datetime_leq:$e},orderBy:[sum_requests_DESC]){dimensions{scriptName}}"
+      + "calls:workersSubrequestsAdaptiveGroups(limit:1000,filter:{datetime_geq:$s,datetime_leq:$e,hostname_neq:\"\"},orderBy:[sum_subrequests_DESC]){dimensions{scriptName hostname}}"
+      + "}}}";
+    const wEnd = new Date(), wStart = new Date(wEnd.getTime() - 7 * 24 * 3600 * 1000);
+    const [wDom, wq] = await Promise.all([pageAll(A + "/workers/domains", { per_page: 100 }, 5), call("POST", "/graphql", null, { query: WQ, variables: { a: ACCOUNT_ID, s: wStart.toISOString(), e: wEnd.toISOString() } })]);
+    const wData = wq.ok ? gqlData(wq.raw) : null;
+    const wa = wData && wData.viewer && wData.viewer.accounts && wData.viewer.accounts[0];
+    const W = { domains: val(wDom, (r) => [...new Set(r.map((d) => d.zone_name + " " + d.service))]) };
+    if (wa) {
+      const uniq = (xs) => [...new Set(xs)];
+      W.active = uniq((wa.active || []).map((g) => g.dimensions.scriptName).filter((n) => n && n !== "__unknown__"));
+      W.calls = uniq((wa.calls || []).map((g) => g.dimensions.scriptName + " " + String(g.dimensions.hostname).toLowerCase()));
+      W.cut = (wa.active || []).length >= 1000 || (wa.calls || []).length >= 1000 || W.active.length > 200 || W.calls.length > 150 || !!wDom.partial;
+      // Scripts on a custom domain first, because they decide a zone.
+      const bound = Array.isArray(W.domains) ? W.domains.map((d) => d.split(" ")[1]) : [];
+      W.calls.sort((a, b) => bound.includes(b.split(" ")[0]) - bound.includes(a.split(" ")[0]));
+      W.calls = W.calls.slice(0, 150);
+      // Scripts with calls are active anyway, so the list names only the others.
+      const calling = new Set(W.calls.map((c) => c.split(" ")[0]));
+      W.active = W.active.filter((n) => !calling.has(n)).slice(0, 200);
+      const isPublic = (h) => /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z][a-z0-9-]+$/.test(h) && !/\.(internal|local|localhost|lan|home|corp|test|invalid)$/.test(h);
+      const hosts = uniq(W.calls.map((c) => c.split(" ")[1]));
+      const testable = hosts.filter(isPublic).slice(0, 40);
+      W.tests = Object.fromEntries(hosts.map((h) => [h, "untested"]));
+      await Promise.all(testable.map(async (h) => {
+        const r = await get("/radar/post_quantum/tls/support", { host: h });
+        W.tests[h] = r.ok ? (r.result.pq ? "pass" : "fail") : r.status === 400 ? "no answer" : fail(r);
+      }));
+    } else W.active = W.calls = wq.ok ? "ERROR GraphQL" : fail(wq);
+    acctOut.workers = W;
     acctOut.greTunnels = val(gre, (r) => (r.gre_tunnels || []).length);
     acctOut.gateway = val(gw, (r) => ({ tlsDecrypt: r.settings && r.settings.tls_decrypt && r.settings.tls_decrypt.enabled, fipsTls: r.settings && r.settings.fips && r.settings.fips.tls }));
     acctOut.gatewayCerts = val(gwCerts, (r) => r.map((c) => c.type + " inUse=" + c.in_use + " expires=" + c.expires_on));

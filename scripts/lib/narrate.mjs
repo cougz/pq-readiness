@@ -4,11 +4,11 @@
 // passes `run(input)` (env.AI.run in the Worker, the Workers AI REST API in the CLI).
 
 export const MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
-export const PROMPT_VERSION = '2026-12-22';
+export const PROMPT_VERSION = '2026-12-22b';
 const SEED = 1214;
 const LABELS = {
-  en: { 'Ready': 'ready', 'Mostly ready': 'mostly ready', 'Partly ready': 'partly ready', 'Not ready': 'not ready', 'Not confirmed': 'not confirmed' },
-  de: { 'Ready': 'bereit', 'Mostly ready': 'weitgehend bereit', 'Partly ready': 'teilweise bereit', 'Not ready': 'nicht bereit', 'Not confirmed': 'nicht bestätigt' },
+  en: { 'Ready': 'ready', 'Mostly ready': 'mostly ready', 'Partly ready': 'partly ready', 'Not ready': 'not ready', 'Not fully verified': 'not fully verified' },
+  de: { 'Ready': 'bereit', 'Mostly ready': 'weitgehend bereit', 'Partly ready': 'teilweise bereit', 'Not ready': 'nicht bereit', 'Not fully verified': 'nicht vollständig belegt' },
 };
 
 export function systemPrompt(promptMd, lang) {

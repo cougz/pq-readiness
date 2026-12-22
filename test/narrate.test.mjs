@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { narrate, narrationInput, lintSummary, systemPrompt } from '../scripts/lib/narrate.mjs';
-import { zone, collection, run, classical } from './fixtures.mjs';
+import { zone, account, collection, run, classical } from './fixtures.mjs';
 
 const promptMd = fs.readFileSync(new URL('../references/narrate-prompt.md', import.meta.url), 'utf8');
 const before = { ...run(collection()) };
 before.meta = { ...before.meta, rulesVersion: '2026-12-17' };
-const R = run(collection([zone({ analytics: classical() })]), { previousReport: before });
+const R = run(collection([zone({ analytics: classical() })], account({ ipsecTunnels: [{ name: 'branch-1', applianceSite: false }] })), { previousReport: before });
 
 test('the model sees the evidence, the causes of a drop and the rules change', () => {
   const i = narrationInput(R);
@@ -18,7 +18,7 @@ test('the model sees the evidence, the causes of a drop and the rules change', (
 });
 
 test('a summary that hides the cause, the rules change or missing evidence is refused', async () => {
-  const bare = `Example AG scores ${R.facts.score} of 100 and its readiness is not confirmed. Visitors are fine. Start with the origin test.`;
+  const bare = `Example AG scores ${R.facts.score} of 100 and its label is ${narrationInput(R).label}. Visitors are fine. Start with the origin test.`;
   const problems = lintSummary(bare, R).join('. ');
   assert.match(problems, /O3/);
   assert.match(problems, /other rules/);

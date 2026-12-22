@@ -61,6 +61,10 @@ export async function collectAll(mcp, source, { accountId, zoneNames = [], limit
       batch = await mcp.execute(collectorCode(source, { accountId, zoneNames, offset, limit: lim, hours, skipAccount }), accountId);
     } catch (e) {
       if (e.truncated && lim > 1) { lim = Math.max(1, Math.floor(lim / 2)); continue; }
+      // One zone plus the account block is still too large, so fetch the account block alone.
+      if (e.truncated && lim === 1 && !skipAccount) { lim = 0; continue; }
+      // Without the account block, the rules report Area 5 as Unverified. The zones still count.
+      if (e.truncated && lim === 0) { lim = limit; skipAccount = true; continue; }
       throw e;
     }
     if (batch.fatal) throw new Error(batch.fatal);
@@ -69,6 +73,7 @@ export async function collectAll(mcp, source, { accountId, zoneNames = [], limit
     if (onProgress) onProgress({ done: Math.min(batch.batch.inScope, offset + batch.batch.inBatch), total: batch.batch.inScope });
     if (batch.batch.nextOffset == null) break;
     offset = batch.batch.nextOffset;
+    if (lim === 0) lim = limit;
     skipAccount = true;
   }
   return { batches, collection: mergeBatches(batches) };

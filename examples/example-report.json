@@ -6,18 +6,18 @@
   "plan": "Enterprise, Free",
   "zoneCount": 4,
   "collectedAt": "2026-12-22T10:13:30.379Z",
-  "preparedBy": "Example Partner GmbH",
+  "preparedBy": "Example Partner",
   "windowHours": 24,
   "nextReview": "2027-01-18",
   "rulesVersion": "2026-12-22",
   "accountId": "00000000000000000000000000000000"
  },
- "summary": "Example AG scores 50 of 100, and its readiness for post-quantum encryption is not confirmed. Evidence is missing for 3 of the 4 scored areas. Every tested hostname offers X25519MLKEM768, and 65 to 93% of TLS requests per zone used it in the last 24 hours. example.org requires post-quantum key agreement to origins (compliance mode `pqh`), and some targets there have no test. Testing them is the first step.",
+ "summary": "Example AG scores 63 of 100, and its readiness for post-quantum encryption is not fully verified. Evidence is missing for 2 of the 4 scored areas, so the score can be anywhere from 38 to 88. Every tested hostname offers X25519MLKEM768, and 65 to 93% of TLS requests per zone used it in the last 24 hours. No action is due this week.",
  "summarySource": "template",
  "areas": [
   {
    "id": 1,
-   "status": "Amber",
+   "status": "Green",
    "stat": "65 to 93% post-quantum per zone",
    "why": "Every zone supports TLS 1.3. In the last 24 hours, 90.6% of TLS requests on example.org, 64.9% of TLS requests on example.io and 92.6% of TLS requests on example.com used X25519MLKEM768. Radar found post-quantum support on all 12 hostnames it tested."
   },
@@ -29,11 +29,10 @@
   },
   {
    "id": 3,
-   "status": "Unverified",
-   "points": 5,
-   "maxPoints": 5,
-   "stat": "Origin paths without a test",
-   "why": "All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products. Some origin paths, such as Worker calls or load balancer pools, have no test. Nothing measured shows that Cloudflare offers post-quantum key agreement to the origins of example.io and example.com."
+   "status": "Amber",
+   "openChecks": 1,
+   "stat": "1 Worker destination without post-quantum",
+   "why": "All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products. Workers call 1 outside host that doesn't support X25519MLKEM768. No measured connection to an origin used X25519MLKEM768."
   },
   {
    "id": 4,
@@ -46,6 +45,7 @@
    "status": "Unverified",
    "points": 5,
    "maxPoints": 10,
+   "openChecks": 1,
    "stat": "MASQUE everywhere, 2 IPsec tunnels to check",
    "why": "The tunnel runs cloudflared 2026.10.3. Every device profile uses MASQUE. Nothing shows the key agreement of 2 IPsec tunnels."
   },
@@ -54,8 +54,9 @@
    "status": "Unverified",
    "points": 5,
    "maxPoints": 10,
+   "openChecks": 1,
    "stat": "Logpush fields not verified",
-   "why": "The Logpush jobs of example.org, example.io, example.com and example.net couldn't be checked with read access. No rule uses the key exchange field yet."
+   "why": "The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access. No rule uses the key exchange field yet."
   },
   {
    "id": 7,
@@ -68,7 +69,7 @@
   "Every zone supports TLS 1.3 and Encrypted Client Hello.",
   "No zone accepts TLS 1.0 or 1.1.",
   "The zones have no uploaded or Keyless certificates, so the 2027 browser deadlines need no work there.",
-  "Automatic key exchange is on for example.org, example.io and example.com. The scan has no public origin to test there. example.net has no proxied web records and isn't part of this check.",
+  "Automatic key exchange is on for example.org, where the scan has no public origin to test.",
   "The tunnel `office-tunnel` runs cloudflared 2026.10.3 with 8 connections. This version uses post-quantum key agreement by default.",
   "Every device profile uses MASQUE, the post-quantum tunnel protocol of the Cloudflare One Client.",
   "Gateway TLS decryption is on and uses post-quantum key agreement on TLS 1.3. FIPS mode would keep it."
@@ -112,7 +113,7 @@
   },
   {
    "id": "V6",
-   "status": "Amber",
+   "status": "Info",
    "evidence": "Configured",
    "zones": [
     "example.net"
@@ -180,17 +181,17 @@
    ]
   },
   {
-   "id": "O8",
+   "id": "O2",
    "status": "Unverified",
-   "evidence": "Inferred",
+   "evidence": "Not measured",
    "zones": [
     "example.io",
     "example.com"
    ],
-   "finding": "Nothing measured shows that Cloudflare offers X25519MLKEM768 to the origins of example.io and example.com. example.io and example.com have no public origin that Automatic key exchange can scan, so the scan can't save a preference there.",
-   "why": "Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls. The API doesn't show whether a preference exists.",
-   "fix": "Keep Automatic key exchange on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.",
-   "confirm": "A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms the offer.",
+   "finding": "Automatic key exchange is on for example.io and example.com, but no measured connection to an origin there used X25519MLKEM768. example.io and example.com have no public origin that the scan can test.",
+   "why": "The setting alone proves nothing. The scan skips Tunnel, Workers and private addresses, and the API doesn't show its result. Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls.",
+   "fix": "Keep the setting on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.",
+   "confirm": "A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms it.",
    "owner": "customer",
    "service": "Origin PQ upgrade",
    "sources": [
@@ -217,14 +218,14 @@
   },
   {
    "id": "O4",
-   "status": "Amber",
+   "status": "Info",
    "evidence": "Configured",
    "zones": [
     "example.org"
    ],
-   "finding": "example.org requires post-quantum key agreement to origins (compliance mode `pqh`), and some targets there have no test.",
-   "why": "No target is known to fail. A target without a hybrid group on TLS 1.3 would fail with error 525.",
-   "fix": "Run the origin test against every origin and every outside service that the Workers call. Watch for error 525 until then.",
+   "finding": "example.org requires post-quantum key agreement to origins (compliance mode `pqh`). The assessment found no target there.",
+   "why": "Cloudflare offers origins only hybrid groups on TLS 1.3.",
+   "fix": "No action needed. Test every new origin before you add it.",
    "owner": "customer",
    "service": "Origin PQ upgrade",
    "sources": [
@@ -234,20 +235,19 @@
   },
   {
    "id": "O6",
-   "status": "Unverified",
-   "evidence": "Missing",
+   "status": "Amber",
+   "evidence": "Measured",
    "zones": [
-    "example.org",
-    "example.io",
     "example.com"
    ],
-   "finding": "9 hostnames point to Workers through `100::` records, 1 on example.org, 1 on example.io and 7 on example.com. The API doesn't show which outside services these Workers call.",
-   "why": "Automatic key exchange doesn't scan these paths, or scans them with a different SNI. Worker `fetch()` calls follow the zone setting in O2.",
-   "fix": "List each pool endpoint, override target and outside API that the Workers call, and run the origin test against each one. Add the outputs to the next assessment and confirm that the list is complete.",
+   "finding": "Workers call legacy.partner.example, and this host doesn't support X25519MLKEM768.",
+   "why": "These calls get only classical key agreement. With `pqh`, a call to such a host can fail with error 525.",
+   "fix": "Ask the operator of each host for TLS 1.3 with X25519MLKEM768, then test again.",
    "owner": "customer",
    "service": "Origin PQ upgrade",
    "sources": [
-    "S3"
+    "S3",
+    "S11"
    ]
   },
   {
@@ -255,7 +255,7 @@
    "status": "Info",
    "evidence": "Configured",
    "finding": "Authenticated Origin Pulls is off on every zone.",
-   "why": "All origins are Tunnel or Cloudflare products, so it isn't needed today.",
+   "why": "All origins are or Cloudflare products, so it isn't needed today.",
    "fix": "No action needed.",
    "owner": "customer",
    "service": "Crypto inventory and PQ roadmap",
@@ -280,7 +280,7 @@
   {
    "id": "Z3",
    "status": "Unverified",
-   "evidence": "Missing",
+   "evidence": "Not measured",
    "finding": "Nothing shows which key agreement the IPsec tunnels branch-1 and branch-2 use. The API doesn't return it.",
    "why": "IPsec uses ML-KEM only when the branch device and its firmware support it.",
    "fix": "Compare each device with Cloudflare's list of tested vendors. Then copy the status of the established IKE tunnel from the device and add it to the next assessment. It has to name ML-KEM-768 or ML-KEM-1024.",
@@ -307,14 +307,13 @@
   {
    "id": "L1u",
    "status": "Unverified",
-   "evidence": "Missing",
+   "evidence": "Not measured",
    "zones": [
     "example.org",
     "example.io",
-    "example.com",
-    "example.net"
+    "example.com"
    ],
-   "finding": "The Logpush jobs of example.org, example.io, example.com and example.net couldn't be checked with read access.",
+   "finding": "The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access.",
    "why": "Cloudflare shows Logpush jobs only to access that may also change them. This assessment stays read-only and doesn't ask for that.",
    "fix": "Open Logpush in the dashboard and check that each HTTP requests job sends `ClientTLSKeyExchangeGroup` and `OriginTLSKeyExchangeGroup`.",
    "owner": "customer",
@@ -357,31 +356,18 @@
   }
  ],
  "actions": {
-  "week": [
-   {
-    "text": "Run the origin test against every target of example.org, because `pqh` is on.",
-    "refs": [
-     "O4"
-    ]
-   }
-  ],
+  "week": [],
   "quarter": [
    {
-    "text": "Remove the static RSA cipher suites on example.net.",
-    "refs": [
-     "V6"
-    ]
-   },
-   {
-    "text": "Confirm that Cloudflare offers X25519MLKEM768 to the origins of example.io and example.com.",
-    "refs": [
-     "O8"
-    ]
-   },
-   {
-    "text": "List the outside APIs that the Workers call, and run the origin test against them.",
+    "text": "Ask the operators of legacy.partner.example for X25519MLKEM768.",
     "refs": [
      "O6"
+    ]
+   },
+   {
+    "text": "Confirm that Cloudflare uses X25519MLKEM768 to the origins of example.io and example.com.",
+    "refs": [
+     "O2"
     ]
    },
    {
@@ -455,7 +441,7 @@
  ],
  "method": [
   "A partner engineer ran the collector through the Cloudflare API MCP server.",
-  "The collector `scripts/collect.js`, version 2026-12-22a, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.",
+  "The collector `scripts/collect.js`, version 2026-12-22b, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.",
   "Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 12 busiest proxied hostnames."
  ],
  "methodSources": [
@@ -538,12 +524,13 @@
   }
  ],
  "facts": {
-  "score": 50,
-  "label": "Not confirmed",
-  "maxScore": 75,
+  "score": 63,
+  "label": "Not fully verified",
+  "minScore": 38,
+  "maxScore": 88,
   "scoredCount": 4,
-  "verifiedCount": 1,
-  "unverifiedCount": 3,
+  "verifiedCount": 2,
+  "unverifiedCount": 2,
   "infoCount": 3,
   "overallVisitorPq": 92.5,
   "directOrigins": {
@@ -554,8 +541,8 @@
  "history": [
   {
    "date": "2026-12-22T10:13:30.379Z",
-   "score": 50,
-   "label": "Not confirmed",
+   "score": 63,
+   "label": "Not fully verified",
    "runNumber": 1
   }
  ]

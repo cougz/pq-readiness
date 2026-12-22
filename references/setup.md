@@ -72,11 +72,11 @@ Pick one route and write it into the report under "Method".
 | C. Customer runs the agent | The customer installs the MCP server and runs this skill; the partner reviews the output | Strict customers |
 | D. Domain only, no account access | Only the outside-in checks (Radar PQ test, edge certificate chain, origin test if the customer runs it). The Radar API still needs a Cloudflare login of the partner's own; without one, use the web test at https://radar.cloudflare.com/post-quantum. Mark every account-level area "not checked" | Pre-sales, first conversation |
 
-With OAuth, the consent page lets you choose scopes. If a scope is missing, the server asks the client to re-authorize with that scope added, and the tool error names the scope.
+With OAuth, the consent page lets you choose scopes. Since 22 Dec 2026 the tool also asks for `workers-scripts.metadata_read`. A sign-in from before that date lacks it, so sign in again to get the Worker destinations (O6). If a scope is missing, the server asks the client to re-authorize with that scope added, and the tool error names the scope.
 
 ## 4. API token permissions (route B)
 
-All read. Taken from the `x-api-token-group` field of the Cloudflare OpenAPI spec on 17 Dec 2026. The token is scoped to the one customer account and its zones.
+All read. Taken from the `x-api-token-group` field of the Cloudflare OpenAPI spec on 22 Dec 2026. The token is scoped to the one customer account and its zones.
 
 | Scope | Permission | Used by |
 |---|---|---|
@@ -87,6 +87,7 @@ All read. Taken from the `x-api-token-group` field of the Cloudflare OpenAPI spe
 | Account | Zero Trust Read | Device profiles, Gateway configuration and certificates, Access mTLS CAs |
 | Account | Magic WAN Read (or Magic Transit Read) | IPsec and GRE tunnels. Skip if the customer has neither |
 | Account | Account Security Center Insights Read | Security Center insights (`tls_ecdsa_p256` and others). The spec lists no group for this path; this name appears in the spec for related account reads. Confirm it in the token UI |
+| Account | Workers Metadata Read-Only | Custom domains of Workers, to find the Workers of each zone. Workers Scripts Read works too, but it also shows the code. Without it, the Worker destinations (O6) stay Unverified |
 | Zone | Zone Read | Zone list, Page Rules |
 | Zone | Zone Settings Read | TLS settings, origin key exchange settings, Spectrum apps |
 | Zone | SSL and Certificates Read | Certificate packs, custom and keyless certificates, AOP, Custom Origin Trust Store, client certificates, custom hostnames, per-hostname TLS |
@@ -124,15 +125,15 @@ Run it from a network without TLS inspection. A corporate proxy (Cloudflare Gate
 
 | Evidence | CLI | Worker |
 |---|---|---|
-| Origin test | Save each output as `origin-<name>.txt` in the report folder, then run `evaluate` | Paste one or more outputs under Add test results |
+| Origin test | Save each output as `origin-<name>.txt` in the report folder, then run `evaluate`. One file can hold several outputs | Paste one or more outputs under Add test results |
 | All targets covered | Add `--tests-complete` | Select the checkbox below the origin tests |
-| IPsec status of a third-party device | Save it as `ipsec-<tunnel>.txt`, or start the file with `tunnel=<name>` | Paste it below a line `tunnel=<name>` |
+| IPsec status of a third-party device | Save it as `ipsec-<tunnel>.txt`, one tunnel per file, or start the file with `tunnel=<name>` | Paste it below a line `tunnel=<name>` |
 
-For a proxied hostname, use the content of its DNS record as the target and the hostname as the SNI, for example `scripts/origin-test.sh 203.0.113.10 www.example.com`. A test against the proxied hostname itself reaches the Cloudflare edge and doesn't count for the origin.
+For a proxied hostname, use the content of its DNS record as the target and the hostname as the SNI, for example `scripts/origin-test.sh 203.0.113.10 www.example.com`. A test against the proxied hostname itself reaches the Cloudflare edge and doesn't count for the origin. If the record is a CNAME to another proxied hostname, use the content of that record. The test has to use port 443, unless an Origin Rule changes the port. For a host that a Worker calls, use its hostname for both arguments.
 
-Only confirm that all targets are covered if you listed every service that Workers call, every load balancer pool endpoint, every Spectrum origin and every Origin Rules target.
+Only confirm that all targets are covered if you listed every service that Workers call, every load balancer pool endpoint, every Spectrum origin and every Origin Rules target. The confirmation counts only if there is at least one test and every test has a result. Records that point to another zone or a private address always need their own test.
 
-The IPsec status has to come from the device and show an established IKE tunnel with its key exchange. The report needs ML-KEM-768 or ML-KEM-1024 there. A configured proposal isn't proof. Remove pre-shared keys before you save or paste the output.
+The IPsec status has to come from the device and show an established IKE tunnel with its key exchange. The report needs ML-KEM-768 or ML-KEM-1024 there. A configured proposal isn't proof. Supply the output of one tunnel at a time, because output with several tunnels or with a proposal list doesn't count. Remove pre-shared keys before you save or paste the output.
 
 ## 7. CLI and hosted Worker
 

@@ -20,7 +20,7 @@ export const zone = (over = {}) => merge({
   hostnameTlsOverrides: { minTls: [], ciphers: [] },
   dns: { total: 3, partial: false, proxiedWeb: 1, counts: { direct: 1 }, directOrigins: ['www.example.com A 20.50.2.1'], otherZone: [], privateIp: [], dnsOnlyWebCount: 0, dnsOnlyWeb: [] },
   rules: { http_config_settings: 'none', http_request_origin: 'none', http_request_firewall_custom: 'none', http_request_late_transform: 'none', http_request_transform: 'none' },
-  pageRuleTlsOverrides: [], loadBalancers: [], spectrum: [], workerRoutes: 0,
+  pageRuleTlsOverrides: [], loadBalancers: [], spectrum: [], workerRoutes: 0, workerScripts: [],
   logpush: [{ name: 'siem', dataset: 'http_requests', enabled: true, tlsFields: ['ClientTLSKeyExchangeGroup', 'OriginTLSKeyExchangeGroup'], fieldsKnown: true }],
   analytics: { hours: 24, visitorTlsRequests: 1000, visitorPqShare: 90, visitorDraftKyberRequests: 0, visitorTls12OrOlderShare: 0, visitorGroups: ['X25519MLKEM768/TLSv1.3:900', 'X25519/TLSv1.3:100'],
     originGroups: ['X25519MLKEM768:800', 'UNK:200'], originPqHosts: ['www.example.com'], originClassicalHosts: [], originDraftHosts: [], originNoneHosts: [], legacyTlsHosts: [], originHostsCut: false },
@@ -30,6 +30,7 @@ export const zone = (over = {}) => merge({
 export const account = (over = {}) => merge({
   tunnels: ['office healthy conns=4 versions=2026.10.3'], deviceDefaultProfile: { tunnelProtocol: 'masque', mode: 'warp' }, deviceProfiles: [],
   ipsecTunnels: [], greTunnels: 0, gateway: { tlsDecrypt: false, fipsTls: false }, gatewayCerts: [], accountMtlsCerts: [], accessMtlsCAs: 0, securityInsights: { total: 0, relevant: {}, subjects: [] },
+  workers: { domains: [], active: [], calls: [], tests: {}, cut: false },
 }, over);
 
 export const collection = (zones = [zone()], acct = account(), over = {}) => ({
@@ -42,6 +43,9 @@ export const run = (c, opts = {}) => evaluate(c, { lang: 'en', customer: 'Exampl
 export const statusOf = (R, id) => (R.findings.find((f) => f.id === id) || {}).status;
 export const areaOf = (R, id) => R.areas.find((a) => a.id === id).status;
 export const textOf = (R) => JSON.stringify([R.summary, R.areas, R.findings, R.inPlace, R.coverage, R.actions]);
+
+// A Worker on example.com that called one outside host. `state` is the result of the Radar test for it.
+export const worker = (state = 'untested', over = {}) => account({ workers: { domains: ['example.com app'], active: [], calls: ['app api.partner.example'], tests: { 'api.partner.example': state }, cut: false, ...over } });
 
 // Origin analytics without a measured group, as for cached answers.
 export const UNMEASURED = { originGroups: ['UNK:1000'], originPqHosts: [] };

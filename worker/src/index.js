@@ -169,7 +169,7 @@ async function handle(request, env, ctx) {
       try {
         const e = readEvidence({ originTests: String(b.originTests || ''), ipsecProofs: String(b.ipsecProofs || ''), originTestsComplete: b.originTestsComplete === true });
         if (e.originTests.length || e.ipsecProofs.length || e.originTestsComplete) evidence = e;
-        if (String(b.originTests || '').trim() && !e.originTests.length) return err(400, 'The origin test output has no RESULT line. Paste the full output of scripts/origin-test.sh.');
+        if (String(b.originTests || '').trim() && !e.originTests.length) return err(400, 'The text contains no origin test. Paste the full output of scripts/origin-test.sh.');
         if (String(b.ipsecProofs || '').trim() && !e.ipsecProofs.length) return err(400, 'Start each IPsec status with a line tunnel=<name of the tunnel>.');
       } catch (e) { return err(400, e.message); }
       const id = randomString(18);

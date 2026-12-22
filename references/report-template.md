@@ -2,26 +2,26 @@
 
 ## Scoring
 
-1. Give each area (1 to 7 from `checks.md`) one status, the worst status of its checks in the order Red, Unverified, Amber, Green. Info doesn't count. An area with only Info results has status Info. Areas 4 and 7 have only Info checks and are "Not checked" without data. Area 8 has no status unless the customer answered.
-2. Points per area: Green 10, Amber 5, Red 0. An Unverified area counts like the worst result its open checks can have, 0 for a failed read, 5 for an untested origin or IPsec tunnel or unread Logpush jobs. It stays in the total, so a missing permission never raises the score. Info and Not checked areas are left out.
-3. Readiness score = points earned / points possible × 100, rounded. Always print it with the areas that have evidence, for example "60 of 100, evidence for 4 of 5 areas". `maxScore` is the score if every Unverified check turns out well.
+1. Give each area (1 to 7 from `checks.md`) one status from its checks. Red if a check is Red. Otherwise Unverified if a failed read could hide a Red, then Amber, then Unverified if something has no test yet, then Green. Info doesn't count. An area with only Info results has status Info. Areas 4 and 7 have only Info checks. Area 8 has no status unless the customer answered.
+2. Points per area: Green 10, Amber 5, Unverified 5, Red 0. An area that is Unverified because of a failed read, or Not checked in areas 1, 2, 3, 5 and 6, gets 0. With 5 points, hiding a Red behind a missing permission would raise the score. Both stay in the total. Info areas are left out.
+3. Readiness score = points earned / points possible × 100, rounded. Always print it with the areas that have evidence, for example "60 of 100, evidence for 4 of 5 areas", and with the range. `minScore` counts every area without evidence as Red, `maxScore` as the best result it can still have.
 4. Overall label, the first rule that applies:
    - **Not ready**: Red in Area 1 (visitors) or Area 3 (origins) for most traffic. Without traffic data for that zone, assume most traffic.
-   - **Not confirmed**: Area 1 or 3 is Unverified.
+   - **Not fully verified**: a failed read in Area 1 or 3 could hide a Red, or nothing is scored.
    - **Partly ready**: at least one Red area.
-   - **Not confirmed**: a failed read in another area could hide a Red.
-   - **Ready**: every scored area is Green.
+   - **Not fully verified**: a failed read in another area could hide a Red, or at least as many areas are unverified as verified.
+   - **Ready**: no Red, nothing unverified, at most one Amber area and a score of at least 75.
    - **Mostly ready**: at least half of the scored areas are Green.
    - **Partly ready**: fewer than half are Green.
 5. A dated Red (C1 before 23 Feb 2027) goes first in "This week", whatever the score.
 
 The score is a conversation aid, not a certification. Say so in the report.
 
-Comparing two reports: `delta.causes` lists the findings that lowered the score, and the summary names them. `delta.resolved` never lists a finding that disappeared because a read failed or its evidence is missing. `delta.rulesChanged` is true when the two reports used different values of `meta.rulesVersion`. The summary then says that the scores aren't directly comparable.
+Comparing two reports: `delta.causes` lists the findings that lowered the score, and the summary names them. `delta.resolved` never lists a finding that disappeared because a read failed or its evidence is missing. `delta.rulesChanged` is true when the two reports used different values of `meta.rulesVersion`. The summary then says that the scores aren't directly comparable, and `delta.resolved` is empty, because other rules can drop a finding without any change in the account.
 
 ## Report format
 
-The deliverable is a visual HTML page, not a Markdown file. `node scripts/assess.mjs evaluate` writes `report.json` from the collection with the rules engine (`scripts/lib/evaluate.mjs`), so you normally don't write it by hand. It also carries `facts` (score, label, `maxScore`, `verifiedCount` and `scoredCount` for the evidence, overall visitor share), `summarySource` (`template` or `ai`), `templateSummary` and `narration` after the AI step, and `meta.rulesVersion`. The renderer ignores fields it doesn't know. `scripts/render-report.mjs` validates the file, computes the score and the label, and renders one self-contained page (no remote assets, works offline, prints to A4). A full example is [`../examples/example-report.json`](../examples/example-report.json), rendered as [`../examples/example-report.html`](../examples/example-report.html).
+The deliverable is a visual HTML page, not a Markdown file. `node scripts/assess.mjs evaluate` writes `report.json` from the collection with the rules engine (`scripts/lib/evaluate.mjs`), so you normally don't write it by hand. It also carries `facts` (score, label, `minScore`, `maxScore`, `verifiedCount` and `scoredCount` for the evidence, overall visitor share), `summarySource` (`template` or `ai`), `templateSummary` and `narration` after the AI step, and `meta.rulesVersion`. The renderer ignores fields it doesn't know. `scripts/render-report.mjs` validates the file, computes the score and the label, and renders one self-contained page (no remote assets, works offline, prints to A4). A full example is [`../examples/example-report.json`](../examples/example-report.json), rendered as [`../examples/example-report.html`](../examples/example-report.html).
 
 ```bash
 node scripts/render-report.mjs reports/<assessment>/report.json            # report.html next to it
@@ -43,7 +43,7 @@ The page follows the Kumo design of cloudflare.com and the deck hub: white canva
 - the findings as cards, filterable by status and area, sorted Red, Amber, Unverified, Green, Info
 - coverage, method, sources and the facts per zone
 
-Status is never colour alone; each status has its own glyph (check, triangle, cross, i, dashed circle, dashed border for Unverified).
+Status is never colour alone; each status has its own glyph (check, triangle, cross, i, dashed circle, diamond with a question mark for Unverified).
 
 ### Fields of report.json
 

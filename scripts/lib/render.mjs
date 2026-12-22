@@ -3,11 +3,11 @@
 // scripts/render-report.mjs; the Worker passes the same report.css and checks.md as bundled text.
 import { CLOUD } from './brand.mjs';
 import { KIT_JS } from './wrapped-kit.mjs';
-import { STATUS, RANK, AREA_RANK, AREA_OF, computeScore, reportScore, worstStatus } from './score.mjs';
+import { STATUS, RANK, AREA_OF, computeScore, reportScore } from './score.mjs';
 
-const EVIDENCE = ['Measured', 'Configured', 'Inferred', 'Missing'];
+const EVIDENCE = ['Measured', 'Configured', 'Inferred', 'Not measured'];
 // Bump when the HTML or CSS changes, so the Worker re-renders reports it stored with an older renderer.
-export const RENDER_VERSION = '2026-12-22a';
+export const RENDER_VERSION = '2026-12-22b';
 
 export const L = {
   en: {
@@ -21,8 +21,8 @@ export const L = {
     coverage: 'Coverage and limits', method: 'Method', appendix: 'Facts per zone', appendixLabel: 'Appendix', nextReview: 'Next review', findingsKpi: 'Red or Amber findings',
     overallPq: 'of visitor TLS requests used post-quantum key agreement', print: 'Print or save as PDF', findingsN: (n) => `${n} findings`,
     footer: 'The score shows where to start. It is not a certification. The assessment only read settings and changed nothing. Product facts link to public Cloudflare sources.',
-    evidenceFor: (n, of) => `Evidence for ${n} of ${of} areas`, unverifiedNote: (max) => `Unverified checks count like the worst result they can have. With evidence for all of them, the score can reach ${max}.`,
-    status: { Red: 'Red', Amber: 'Amber', Unverified: 'Unverified', Green: 'Green', Info: 'Info', 'Not checked': 'Not checked' }, labels: { 'Ready': 'Ready', 'Mostly ready': 'Mostly ready', 'Partly ready': 'Partly ready', 'Not ready': 'Not ready', 'Not confirmed': 'Not confirmed' },
+    evidenceFor: (n, of) => (n === null ? 'Evidence not recorded' : `Evidence for ${n} of ${of} areas`), unverifiedNote: (min, max) => `An area without evidence counts half, or zero if a setting couldn't be read. With all results, the score is between ${min} and ${max}.`,
+    status: { Red: 'Red', Amber: 'Amber', Unverified: 'Unverified', Green: 'Green', Info: 'Info', 'Not checked': 'Not checked' }, labels: { 'Ready': 'Ready', 'Mostly ready': 'Mostly ready', 'Partly ready': 'Partly ready', 'Not ready': 'Not ready', 'Not fully verified': 'Not fully verified' },
     areaNames: ['Scope', 'Visitor connection', 'Edge certificates', 'Origin connection', 'Origin authentication', 'Cloudflare One', 'Visibility and policy', 'DNS'],
     months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], date: (y, m, d, M) => `${d} ${M[m - 1]} ${y}`,
   },
@@ -37,8 +37,8 @@ export const L = {
     coverage: 'Abdeckung und Grenzen', method: 'Methode', appendix: 'Fakten pro Zone', appendixLabel: 'Anhang', nextReview: 'Nächste Prüfung', findingsKpi: 'Befunde in Rot oder Gelb',
     overallPq: 'der TLS-Anfragen von Besuchern nutzten Post-Quanten-Schlüsselaustausch', print: 'Drucken oder als PDF speichern', findingsN: (n) => `${n} Befunde`,
     footer: 'Der Score zeigt, wo Sie anfangen sollten. Er ist keine Zertifizierung. Das Assessment hat nur Einstellungen gelesen und nichts geändert. Produktfakten verweisen auf öffentliche Cloudflare-Quellen.',
-    evidenceFor: (n, of) => `Belege für ${n} von ${of} Bereichen`, unverifiedNote: (max) => `Nicht belegte Prüfungen zählen wie ihr schlechtestes mögliches Ergebnis. Mit Belegen für alle kann der Score ${max} erreichen.`,
-    status: { Red: 'Rot', Amber: 'Gelb', Unverified: 'Nicht belegt', Green: 'Grün', Info: 'Info', 'Not checked': 'Nicht geprüft' }, labels: { 'Ready': 'Bereit', 'Mostly ready': 'Weitgehend bereit', 'Partly ready': 'Teilweise bereit', 'Not ready': 'Nicht bereit', 'Not confirmed': 'Nicht bestätigt' },
+    evidenceFor: (n, of) => (n === null ? 'Belege nicht erfasst' : `Belege für ${n} von ${of} Bereichen`), unverifiedNote: (min, max) => `Ein Bereich ohne Belege zählt halb, oder null, wenn eine Einstellung nicht lesbar war. Mit allen Ergebnissen liegt der Score zwischen ${min} und ${max}.`,
+    status: { Red: 'Rot', Amber: 'Gelb', Unverified: 'Offen', Green: 'Grün', Info: 'Info', 'Not checked': 'Nicht geprüft' }, labels: { 'Ready': 'Bereit', 'Mostly ready': 'Weitgehend bereit', 'Partly ready': 'Teilweise bereit', 'Not ready': 'Nicht bereit', 'Not fully verified': 'Nicht vollständig belegt' },
     areaNames: ['Umfang', 'Besucherverbindung', 'Edge-Zertifikate', 'Origin-Verbindung', 'Origin-Authentifizierung', 'Cloudflare One', 'Sichtbarkeit und Richtlinien', 'DNS'],
     months: ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'], date: (y, m, d, M) => `${d}. ${M[m - 1]} ${y}`,
   },
@@ -81,7 +81,7 @@ export function validateReport(R, checksMd) {
     need(str(f.id), `${w} needs an id like O2`);
     if (ids.has(f.id)) errors.push(`${w} id is used twice`); ids.add(f.id);
     need(STATUS.includes(f.status), `${w} status "${f.status}" invalid`);
-    need(EVIDENCE.includes(f.evidence), `${w} evidence must be Measured, Configured, Inferred or Missing`);
+    need(EVIDENCE.includes(f.evidence), `${w} evidence must be Measured, Configured, Inferred or Not measured`);
     ['finding', 'why', 'fix'].forEach((k) => need(str(f[k]), `${w} needs "${k}"`));
     if (f.status !== 'Green') need(str(f.owner), `${w} needs an owner (customer, partner or Cloudflare)`);
     need(Array.isArray(f.sources) && f.sources.length > 0, `${w} needs at least one source key (S1 ...) or "Account data"`);
@@ -92,21 +92,19 @@ export function validateReport(R, checksMd) {
   need(['week', 'quarter', 'programme'].every((k) => Array.isArray(actions[k])), 'actions needs week, quarter and programme lists');
   ['week', 'quarter', 'programme'].forEach((k) => (actions[k] || []).forEach((a) => (a.refs || []).forEach((r) => { if (!ids.has(r)) errors.push(`action "${String(a.text).slice(0, 40)}" refers to unknown finding ${r}`); })));
   findings.filter((f) => f.id && f.id.startsWith('C1') && f.status === 'Red').forEach((f) => { if (!(actions.week || []).some((a) => (a.refs || []).includes(f.id))) errors.push(`${f.id} is a dated Red and must be in "This week"`); });
-  // The area status is the worst status of its checks. Unverified ranks before Amber (see score.mjs).
+  // The area status follows from its checks, see areaResult in score.mjs.
   areas.forEach((a) => {
-    const fs_ = findings.filter((f) => AREA_OF[(f.id || '?')[0]] === a.id && f.status in AREA_RANK);
-    if (a.status === 'Unverified' && ![0, 5].includes(a.points)) errors.push(`area ${a.id} is Unverified and needs points, 0 or 5, for the worst result it can have`);
-    if (!fs_.length) return;
-    const worst = worstStatus(fs_.map((f) => f.status));
-    if (a.status in AREA_RANK && AREA_RANK[worst] < AREA_RANK[a.status]) errors.push(`area ${a.id} is ${a.status} but finding ${fs_.find((f) => f.status === worst).id} is ${worst}`);
-    if (a.status === 'Info' && worst !== 'Green') errors.push(`area ${a.id} is Info but has a ${worst} finding`);
+    if (a.status === 'Unverified' && ![0, 5].includes(a.points)) errors.push(`area ${a.id} is Unverified and needs points, 0 after a failed read and 5 otherwise`);
+    const allowed = { Red: ['Red'], Amber: ['Red', 'Amber', ...(a.points === 0 ? ['Unverified'] : [])], Unverified: ['Red', 'Amber', 'Unverified'] };
+    findings.filter((f) => AREA_OF[(f.id || '?')[0]] === a.id && ![4, 7].includes(a.id) && f.status in allowed && !allowed[f.status].includes(a.status))
+      .forEach((f) => errors.push(`area ${a.id} is ${a.status} but finding ${f.id} is ${f.status}`));
   });
   // Writing rules that a machine can check.
   const texts = [['summary', R.summary], ...findings.flatMap((f) => ['finding', 'why', 'fix', 'confirm'].map((k) => [`${f.id}.${k}`, f[k]])), ...areas.flatMap((a) => [[`area ${a.id}`, a.why], [`area ${a.id}.stat`, a.stat]]),
     ...(R.inPlace || []).map((t, i) => [`inPlace[${i}]`, t]), ...['week', 'quarter', 'programme'].flatMap((k) => (actions[k] || []).map((a, i) => [`${k}[${i}]`, a.text])), ...(R.coverage || []).map((t, i) => [`coverage[${i}]`, t])];
   for (const [w, t] of texts) {
     if (!str(t)) continue;
-    const plain = t.replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '');
+    const plain = t.replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '').replace(/[\w*-]+(\.[\w-]+)+/g, ''); // hostnames are data, not wording
     if (/[\u2014]|\s\u2013\s/.test(plain)) errors.push(`${w}: em or en dash, use a full stop or a comma`);
     if (/\b(is|are) broken\b|\bcompliant\b|quantum[- ]proof|guarantee/i.test(plain)) errors.push(`${w}: verdict or compliance wording ("broken", "compliant", "quantum-proof", "guarantee")`);
     if (/;/.test(plain)) warnings.push(`${w}: semicolon, split it into two sentences`);
@@ -133,9 +131,9 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
   const areas = (R.areas || []).slice().sort((a, b) => a.id - b.id);
   const findings = R.findings || [];
   const actions = R.actions || {};
-  const { score, label, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount } = reportScore({ ...R, areas });
+  const { score, label, minScore, maxScore, scoredCount, verifiedCount, unverifiedCount, infoCount } = reportScore({ ...R, areas });
   const evidenceText = T.evidenceFor(verifiedCount, scoredCount);
-  const unverifiedText = unverifiedCount ? T.unverifiedNote(maxScore) : '';
+  const unverifiedText = unverifiedCount ? T.unverifiedNote(minScore, maxScore) : '';
 
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const md = (s) => esc(s)
@@ -151,7 +149,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
   const area = (id) => areas.find((a) => a.id === id) || { id, status: 'Not checked', why: '' };
   const areaName = (a) => a.name || T.areaNames[a.id];
   const areaOf = (f) => AREA_OF[(f.id || '?')[0]];
-  const labelTone = { 'Ready': 's-green', 'Mostly ready': 's-amber', 'Partly ready': 's-amber', 'Not ready': 's-red', 'Not confirmed': 's-unverified' }[label];
+  const labelTone = { 'Ready': 's-green', 'Mostly ready': 's-amber', 'Partly ready': 's-amber', 'Not ready': 's-red', 'Not fully verified': 's-unverified' }[label];
   const zones = R.zones || [];
   const pqZones = zones.filter((z) => typeof z.visitorPqShare === 'number');
   const totalReq = pqZones.reduce((s, z) => s + (z.visitorTlsRequests || 0), 0);
@@ -321,7 +319,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       capId: 'L8', serial, resetLabel: D.reset,
       callout: {
         tag: `L8 · ${customerUpper}`,
-        sentence: label === 'Not confirmed' ? (de ? 'Die Bereitschaft ist nicht bestätigt.' : 'The readiness is not confirmed.') : `${T.labels[label] || label}${de ? ' für Post-Quanten-Verschlüsselung.' : ' for post-quantum encryption.'}`,
+        sentence: label === 'Not fully verified' ? (de ? 'Die Bereitschaft ist nicht vollständig belegt.' : 'The readiness is not fully verified.') : `${T.labels[label] || label}${de ? ' für Post-Quanten-Verschlüsselung.' : ' for post-quantum encryption.'}`,
         stat: `${score ?? '?'} ${de ? 'von' : 'of'} 100 · ${evidenceText}`,
       },
       notes: { left: D.notesLeft, right: D.notesRight },
@@ -338,7 +336,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       summaryPoints,
       score: score ?? 0, outOf: 100, outOfLabel: `${de ? 'von 100' : 'of 100'} · ${evidenceText}`,
       label: T.labels[label] || label,
-      labelStatus: { 'Ready': 'Green', 'Not ready': 'Red', 'Not confirmed': 'Unverified' }[label] || 'Amber',
+      labelStatus: { 'Ready': 'Green', 'Not ready': 'Red', 'Not fully verified': 'Unverified' }[label] || 'Amber',
       deltaChip,
       deltaTone,
       kpis: [
@@ -508,7 +506,7 @@ export function renderMarkdown(R, { checksMd } = {}) {
   const m = R.meta || {};
   const areas = (R.areas || []).slice().sort((a, b) => a.id - b.id);
   const findings = (R.findings || []).slice().sort((a, b) => RANK[a.status] - RANK[b.status] || String(a.id).localeCompare(String(b.id)));
-  const { score, label, maxScore, scoredCount, verifiedCount, unverifiedCount } = reportScore({ ...R, areas });
+  const { score, label, minScore, maxScore, scoredCount, verifiedCount, unverifiedCount } = reportScore({ ...R, areas });
   const nf = (n) => Number(n).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US');
   const date = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso) : T.date(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), T.months); };
   const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
@@ -521,7 +519,7 @@ export function renderMarkdown(R, { checksMd } = {}) {
   add(`# ${M.title(m.customer)}`);
   add(`> ${M.intro(m.rulesVersion || 'n/a', date(m.collectedAt))}`);
   add([
-    `- **${T.score}** ${score === null ? 'n/a' : score} / 100, ${T.labels[label] || label}. ${T.evidenceFor(verifiedCount, scoredCount)}.${unverifiedCount ? ' ' + T.unverifiedNote(maxScore) : ''}`,
+    `- **${T.score}** ${score === null ? 'n/a' : score} / 100, ${T.labels[label] || label}. ${T.evidenceFor(verifiedCount, scoredCount)}.${unverifiedCount ? ' ' + T.unverifiedNote(minScore, maxScore) : ''}`,
     `- **${T.account}** ${m.accountName}${m.plan ? ` (${m.plan})` : ''}, ${m.zoneCount} ${T.zones}`,
     `- **${M.collected}** ${date(m.collectedAt)}, ${M.window} ${M.hours(m.windowHours || 24)}`,
     R.delta ? `- **${lang === 'de' ? 'Lauf' : 'Attempt'}** #${R.delta.runNumber} (${R.delta.scoreDelta >= 0 ? '+' : ''}${R.delta.scoreDelta} ${lang === 'de' ? 'gegenüber' : 'vs'} ${date(R.delta.previousDate)}${R.delta.resolved.length ? `, ${lang === 'de' ? 'behoben' : 'resolved'}: ${R.delta.resolved.join(', ')}` : ''}${R.delta.scoreDelta < 0 && (R.delta.causes || []).length ? `, ${lang === 'de' ? 'Ursache' : 'cause'}: ${R.delta.causes.join(', ')}` : ''}${R.delta.rulesChanged ? `, ${lang === 'de' ? 'andere Regelversion' : 'different rules version'}: ${R.delta.previousRules || 'n/a'}` : ''})` : null,

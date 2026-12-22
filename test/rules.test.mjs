@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { evaluate } from '../scripts/lib/evaluate.mjs';
 import { validateReport, renderHtml, renderMarkdown } from '../scripts/lib/render.mjs';
 import { RULES_VERSION, computeScore } from '../scripts/lib/score.mjs';
-import { readEvidence } from '../scripts/lib/evidence.mjs';
-import { merge, zone, account, collection, run, statusOf, areaOf, textOf, originTest, classical, UNMEASURED } from './fixtures.mjs';
+import { readEvidence, parseIpsecProof, latestTests, parseOriginTest, splitOriginTests } from '../scripts/lib/evidence.mjs';
+import { merge, zone, account, worker, collection, run, statusOf, areaOf, textOf, originTest, classical, UNMEASURED } from './fixtures.mjs';
 
 const read = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const checksMd = read('references/checks.md'), css = read('scripts/report.css');
@@ -21,7 +21,8 @@ test('1: direct origins with only UNK groups and no test are Unverified, never G
   assert.equal(statusOf(R, 'O3u'), 'Unverified');
   assert.equal(areaOf(R, 3), 'Unverified');
   assert.ok(R.facts.score < 100);
-  assert.equal(R.facts.label, 'Not confirmed');
+  assert.notEqual(R.facts.label, 'Ready');
+  assert.deepEqual([R.facts.score, R.facts.minScore, R.facts.maxScore], [90, 80, 100]);
   assert.doesNotMatch(textOf(R), /Origins use post-quantum/);
   assert.deepEqual(R.facts.directOrigins, { total: 1, withEvidence: 0 });
 });
@@ -41,7 +42,7 @@ test('3: pqh is Red only for a target that is known to lack a hybrid group', () 
   assert.deepEqual([statusOf(good, 'O4'), good.facts.score], ['Green', 100]);
   assert.equal(statusOf(run(collection([zone({ ...pqh, analytics: UNMEASURED })])), 'O4'), 'Amber');
   assert.equal(statusOf(run(collection([zone({ ...pqh, analytics: classical() })])), 'O4'), 'Red');
-  assert.equal(statusOf(run(collection([zone({ ...pqh, dns: WORKER })])), 'O4'), 'Amber');
+  assert.equal(statusOf(run(collection([zone({ ...pqh, dns: WORKER })], worker())), 'O4'), 'Amber');
   assert.equal(statusOf(run(collection([zone({ ...pqh, analytics: UNMEASURED })]), { originTests: [originTest('FAIL')] }), 'O4'), 'Red');
 });
 
@@ -53,14 +54,15 @@ test('3: pqh alone never lowers the score without a failing target', () => {
 });
 
 test('4: passed origin tests clear O4 and, when they cover every target, O6', () => {
-  const c = collection([zone({ originComplianceModes: ['pqh'], dns: WORKER, analytics: UNMEASURED })]);
+  const c = collection([zone({ originComplianceModes: ['pqh'], dns: WORKER, analytics: UNMEASURED })], worker('untested', { domains: ['example.com app', 'example.com quiet'] }));
   const tests = [originTest('PASS'), originTest('PASS', { target: 'api.partner.example:443', sni: 'api.partner.example' })];
   const open = run(c, { originTests: tests });
   assert.deepEqual([statusOf(open, 'O4'), statusOf(open, 'O6')], ['Amber', 'Unverified']);
   const done = run(c, { originTests: tests, originTestsComplete: true });
   assert.deepEqual([statusOf(done, 'O4'), statusOf(done, 'O6'), areaOf(done, 3)], ['Green', 'Green', 'Green']);
   const failed = run(c, { originTests: [tests[0], originTest('FAIL', { target: 'api.partner.example:443', sni: 'api.partner.example' })], originTestsComplete: true });
-  assert.deepEqual([statusOf(failed, 'O4'), statusOf(failed, 'O7f')], ['Red', 'Amber']);
+  assert.deepEqual([statusOf(failed, 'O4'), statusOf(failed, 'O6'), statusOf(failed, 'O7f')], ['Red', 'Amber', 'Amber']);
+  assert.match(failed.findings.find((f) => f.id === 'O4').finding, /api\.partner\.example/);
 });
 
 test('4: a test through the Cloudflare edge, with another SNI or without a result does not count', () => {
@@ -90,51 +92,85 @@ test('5: X25519Kyber768Draft00 is not ready', () => {
 });
 
 test('6: labels', () => {
-  const label = (statuses, scoring) => computeScore(statuses.map((s, i) => (s ? { id: i + 1, status: s, points: 5 } : { id: i + 1, status: 'Info' })), scoring).label;
+  const label = (statuses, scoring) => computeScore(statuses.map((s, i) => (s ? { id: [1, 2, 3, 5, 6][i], status: s, points: 5 } : { id: i + 1, status: 'Info' })), scoring).label;
   assert.equal(label(['Amber']), 'Partly ready');
   assert.equal(label(['Green', 'Green', 'Green']), 'Ready');
-  assert.equal(label(['Green', 'Amber', 'Green']), 'Mostly ready');
-  assert.equal(label(['Green', 'Green', 'Unverified']), 'Not confirmed');
+  assert.equal(label(['Green', 'Amber', 'Green']), 'Ready');
+  assert.equal(label(['Green', 'Amber', 'Amber', 'Green']), 'Mostly ready');
+  assert.equal(label(['Green', 'Green', 'Unverified']), 'Mostly ready');
+  assert.equal(label(['Green', 'Unverified']), 'Not fully verified');
+  assert.equal(label(['Green', 'Green', 'Unverified', 'Unverified']), 'Not fully verified');
   assert.equal(label(['Green', 'Red', 'Green']), 'Partly ready');
   assert.equal(label(['Red', 'Green', 'Green'], { redCoversMostTraffic: true }), 'Not ready');
-  assert.equal(label([]), 'Not confirmed');
+  assert.equal(label([]), 'Not fully verified');
 });
 
-test('7: Automatic key exchange names the zones it covers and the ones it skips', () => {
-  const empty = zone({ name: 'example.org', id: '2'.repeat(32), dns: { proxiedWeb: 0, counts: {}, directOrigins: [] }, analytics: { visitorTlsRequests: 0, visitorPqShare: null, originGroups: [], originPqHosts: [] }, radar: [], autoOriginKex: false });
-  const text = run(collection([zone(), empty])).inPlace.join(' ');
-  assert.doesNotMatch(text, /key exchange is on in every zone/i);
-  assert.match(text, /Automatic key exchange is on for example\.com\..*example\.org has no proxied web records/);
+test('6: Unverified counts half and the range shows both ends', () => {
+  const f = computeScore([{ id: 1, status: 'Green' }, { id: 3, status: 'Unverified', points: 5, maxPoints: 10 }]);
+  assert.deepEqual([f.score, f.minScore, f.maxScore], [75, 50, 100]);
+  // A setting that couldn't be read counts zero, otherwise hiding a Red would raise the score.
+  const g = computeScore([{ id: 1, status: 'Green' }, { id: 5, status: 'Not checked' }]);
+  assert.deepEqual([g.score, g.minScore, g.maxScore, g.verifiedCount], [50, 50, 100, 1]);
+  assert.equal(computeScore([{ id: 1, status: 'Green' }, { id: 4, status: 'Not checked' }]).scoredCount, 1);
 });
 
-test('8: an Enterprise zone without a measured offer is Unverified, also with the setting on', () => {
-  const dns = { proxiedWeb: 1, counts: { originless: 1 }, directOrigins: [] };
-  const on = run(collection([zone({ dns, analytics: UNMEASURED })])), off = run(collection([zone({ dns, analytics: UNMEASURED, autoOriginKex: false })]));
-  assert.equal(statusOf(on, 'O8'), 'Unverified');
-  assert.notEqual(statusOf(on, 'O2'), 'Green');
-  assert.ok(on.facts.score >= off.facts.score);
-  assert.equal(statusOf(run(collection([zone({ plan: 'Free Website', dns, analytics: UNMEASURED })])), 'O8'), undefined);
-  assert.equal(statusOf(run(collection()), 'O8'), undefined);
+test('7: Automatic key exchange names its zones and proves nothing alone', () => {
+  const plain = run(collection([zone({ analytics: UNMEASURED })]));
+  assert.equal(statusOf(plain, 'O2'), 'Unverified');
+  assert.match(plain.findings.find((f) => f.id === 'O2').finding, /is on for example\.com/);
+  assert.doesNotMatch(textOf(plain), /key exchange is on in every zone/i);
+  assert.match(run(collection()).inPlace.join(' '), /on for example\.com, and the origin connection there has evidence/);
+  assert.equal(statusOf(run(collection([zone({ analytics: UNMEASURED, originComplianceModes: ['pqh'] })])), 'O2'), undefined);
+  // A test shows what the origin can do. On Enterprise, it doesn't show what Cloudflare offers.
+  const tested = (plan) => run(collection([zone({ plan, analytics: UNMEASURED })]), { originTests: [originTest('PASS')] });
+  assert.deepEqual([statusOf(tested('Enterprise Website'), 'O2'), statusOf(tested('Free Website'), 'O2')], ['Unverified', undefined]);
+  const dns = { proxiedWeb: 1, counts: { direct: 0, tunnel: 1 }, directOrigins: [] };
+  assert.match(run(collection([zone({ dns, analytics: UNMEASURED })])).inPlace.join(' '), /no public origin to test/);
 });
 
-test('9: rules that turn off TLS to an origin are Red, rules for other hostnames are not', () => {
+test('8: turning on Automatic key exchange never lowers the score', () => {
+  for (const plan of ['Enterprise Website', 'Free Website']) for (const [over, acct] of [[{}, account()], [{ analytics: UNMEASURED }, account()], [{ dns: WORKER, analytics: UNMEASURED }, worker()], [{ dns: WORKER }, worker('pass')]]) {
+    const f = (autoOriginKex) => run(collection([zone({ ...over, plan, autoOriginKex })], acct)).facts.score;
+    assert.ok(f(true) >= f(false), `${plan} ${JSON.stringify(over)}: ${f(false)} to ${f(true)}`);
+  }
+});
+
+test('F8, F10: Worker destinations are judged by their test', () => {
+  const o6 = (acct, over = {}, opts) => { const R = run(collection([zone({ dns: WORKER, ...over })], acct), opts); return [statusOf(R, 'O6'), statusOf(R, 'O6u'), areaOf(R, 3)]; };
+  assert.deepEqual(o6(worker('pass')), ['Green', undefined, 'Green']);
+  assert.deepEqual(o6(worker('fail')), ['Amber', undefined, 'Amber']);
+  assert.deepEqual(o6(worker('untested')), ['Unverified', undefined, 'Unverified']);
+  assert.deepEqual(o6(worker('no answer')), ['Unverified', undefined, 'Unverified']);
+  assert.deepEqual(o6(worker('pass', { calls: [], active: [] })), ['Unverified', undefined, 'Unverified'], 'a Worker without recorded traffic stays open');
+  assert.deepEqual(o6(worker('pass', { calls: [], active: ['app'] })), ['Info', undefined, 'Green'], 'a Worker that calls nobody has no destination');
+  assert.deepEqual(o6(worker('pass', { domains: 'NO_PERMISSION' })), ['Unverified', undefined, 'Unverified']);
+  assert.deepEqual(o6(worker('pass', { cut: true })), ['Unverified', undefined, 'Unverified']);
+  assert.deepEqual(o6(worker('fail', { domains: ['example.com app', 'example.com quiet'] })), ['Amber', 'Unverified', 'Amber']);
+  assert.deepEqual(o6(worker('untested'), {}, { originTests: [originTest('PASS', { target: 'api.partner.example:443', sni: 'api.partner.example' })] }), ['Green', undefined, 'Green']);
+  assert.equal(statusOf(run(collection([zone({ dns: WORKER, originComplianceModes: ['pqh'] })], worker('fail'))), 'O4'), 'Red');
+  // Another zone's Worker doesn't count, and a route maps a script as well.
+  assert.deepEqual(o6(worker('fail', { domains: ['other.example app'] })), [undefined, undefined, 'Green']);
+  assert.equal(o6(worker('fail', { domains: [] }), { workerRoutes: 1, workerScripts: ['app'] })[0], 'Amber');
+});
+
+test('9: rules that turn off TLS to an origin are Amber, rules for other hostnames are not', () => {
   const page = (host, mode) => run(collection([zone({ pageRuleTlsOverrides: [`${host}/* ssl="${mode}"`] })]));
-  assert.equal(statusOf(page('www.example.com', 'flexible'), 'O1r'), 'Red');
-  assert.equal(statusOf(page('*.example.com', 'off'), 'O1r'), 'Red');
+  assert.equal(statusOf(page('www.example.com', 'flexible'), 'O1r'), 'Amber');
+  assert.equal(statusOf(page('*.example.com', 'off'), 'O1r'), 'Amber');
   assert.equal(statusOf(page('www.example.com', 'full'), 'O1p'), 'Amber');
   assert.equal(statusOf(page('shop.example.com', 'flexible'), 'O1r'), undefined);
   assert.equal(statusOf(page('www.example.com', 'strict'), 'O1p'), undefined);
   const cfg = (x) => run(collection([zone({ rules: { http_config_settings: { total: 1, relevant: [{ desc: 'Legacy app', enabled: true, action: 'set_config', ...x }] } } })]));
-  assert.equal(statusOf(cfg({ expr: '(http.host eq "www.example.com")', ssl: 'flexible' }), 'O1r'), 'Red');
-  assert.equal(statusOf(cfg({ expr: '(http.host in {"shop.example.com" "www.example.com"})', ssl: 'off' }), 'O1r'), 'Red');
+  assert.equal(statusOf(cfg({ expr: '(http.host eq "www.example.com")', ssl: 'flexible' }), 'O1r'), 'Amber');
+  assert.equal(statusOf(cfg({ expr: '(http.host in {"shop.example.com" "www.example.com"})', ssl: 'off' }), 'O1r'), 'Amber');
   assert.equal(statusOf(cfg({ expr: '(http.host eq "shop.example.com")', ssl: 'off' }), 'O1r'), undefined);
-  assert.equal(statusOf(cfg({ expr: 'true', ssl: 'off' }), 'O1r'), 'Red');
+  assert.equal(statusOf(cfg({ expr: 'true', ssl: 'off' }), 'O1r'), 'Amber');
   assert.equal(statusOf(cfg({ expr: 'true', ssl: 'off', enabled: false }), 'O1r'), undefined);
 });
 
-test('9: the default cipher list and hostname lists with static RSA are Amber', () => {
+test('9: the default cipher list is Info, chosen lists with static RSA are Amber', () => {
   const v6 = (over) => run(collection([zone(over)]));
-  assert.equal(statusOf(v6({ settings: { ciphers: [] } }), 'V6'), 'Amber');
+  assert.equal(statusOf(v6({ settings: { ciphers: [] } }), 'V6'), 'Info');
   assert.equal(statusOf(v6({ settings: { ciphers: ['AES128-GCM-SHA256'] } }), 'V6'), 'Amber');
   assert.equal(statusOf(v6({ hostnameTlsOverrides: { ciphers: ['www.example.com=["AES256-SHA"]'] } }), 'V6'), 'Amber');
   assert.notEqual(statusOf(v6({ settings: { ciphers: [], min_tls_version: '1.3' } }), 'V6'), 'Amber');
@@ -187,9 +223,9 @@ test('14: a lower score names the findings behind it and a different rules versi
   const before = run(collection([zone(free)]));
   const after = run(collection([zone({ ...free, analytics: classical() })]), { previousReport: before });
   assert.ok(after.delta.scoreDelta < 0);
-  assert.deepEqual(after.delta.causes, ['O3']);
+  assert.equal(after.delta.causes[0], 'O3');
   assert.equal(after.delta.rulesChanged, false);
-  assert.match(after.summary, /because of O3 \(Origin connection\)/);
+  assert.match(after.summary, /because of O3( and O2)? \(Origin connection\)/);
   const old = { ...before, meta: { ...before.meta, rulesVersion: '2026-12-17' } };
   const R = run(collection([zone({ ...free, analytics: classical() })]), { previousReport: old });
   assert.equal(R.delta.rulesChanged, true);
@@ -207,8 +243,8 @@ test('14: a finding that can no longer be read is not resolved', () => {
 const FAILS = ['NO_PERMISSION', 'ERROR 500', 'NO_PERMISSION_OR_NOT_ENTITLED', undefined];
 const setAt = (o, path, v) => { const c = structuredClone(o); let x = c; path.slice(0, -1).forEach((k) => { x = x[k]; }); x[path.at(-1)] = v; return c; };
 const ZONE_READS = [['settings'], ['settings', 'tls_1_3'], ['settings', 'min_tls_version'], ['settings', 'ciphers'], ['settings', 'ssl'], ['settings', 'hsts'], ['autoOriginKex'], ['originComplianceModes'], ['edgeCerts'], ['customCerts'], ['keyless'], ['customHostnames'], ['clientMtlsCerts'], ['hostnameTlsOverrides', 'minTls'], ['hostnameTlsOverrides', 'ciphers'],
-  ['dns'], ['rules', 'http_config_settings'], ['rules', 'http_request_origin'], ['pageRuleTlsOverrides'], ['loadBalancers'], ['spectrum'], ['logpush'], ['workerRoutes'], ['analytics'], ['radar'], ['universalSsl'], ['dnssec'], ['aop', 'zoneEnabled']];
-const ACCT_READS = ['tunnels', 'deviceDefaultProfile', 'deviceProfiles', 'ipsecTunnels', 'greTunnels', 'gateway', 'gatewayCerts', 'accountMtlsCerts', 'accessMtlsCAs', 'securityInsights'];
+  ['dns'], ['rules', 'http_config_settings'], ['rules', 'http_request_origin'], ['pageRuleTlsOverrides'], ['loadBalancers'], ['spectrum'], ['logpush'], ['workerRoutes'], ['workerScripts'], ['analytics'], ['radar'], ['universalSsl'], ['dnssec'], ['aop', 'zoneEnabled']];
+const ACCT_READS = ['tunnels', 'deviceDefaultProfile', 'deviceProfiles', 'ipsecTunnels', 'greTunnels', 'gateway', 'gatewayCerts', 'accountMtlsCerts', 'accessMtlsCAs', 'securityInsights', 'workers'];
 const p256 = { hosts: ['www.example.com'], issuer: 'DigiCert', signature: 'ECDSAWithSHA256', bundle: 'ubiquitous', expires: '2027-06-01T00:00:00Z', status: 'active', keyless: false };
 const ZONES = {
   good: {},
@@ -218,20 +254,24 @@ const ZONES = {
   unmeasured: { analytics: UNMEASURED },
   classical: { analytics: classical() },
   pqh: { originComplianceModes: ['pqh'], analytics: classical() },
-  workers: { dns: WORKER, workerRoutes: 2, loadBalancers: ['lb.example.com'], spectrum: ['ssh.example.com tcp/22 tls=off'] },
+  workerOnly: { dns: WORKER, workerRoutes: 1, workerScripts: ['app'] },
+  workerPqh: { dns: WORKER, workerRoutes: 1, workerScripts: ['app'], originComplianceModes: ['pqh'] },
+  workers: { dns: WORKER, workerRoutes: 2, workerScripts: ['app'], loadBalancers: ['lb.example.com'], spectrum: ['ssh.example.com tcp/22 tls=off'] },
   overrides: { pageRuleTlsOverrides: ['www.example.com/* ssl="off"'], hostnameTlsOverrides: { minTls: ['www.example.com=1.0'], ciphers: ['www.example.com=["AES256-SHA"]'] } },
   certs: { customCerts: [p256], keyless: [{ name: 'k', host: 'h', status: 'active', enabled: true }] },
   logs: { logpush: [{ name: 'siem', dataset: 'http_requests', enabled: true, tlsFields: [], fieldsKnown: true }] },
-  nothing: { dns: { proxiedWeb: 0, counts: {}, directOrigins: [] }, analytics: { visitorTlsRequests: 0, visitorPqShare: null, originGroups: [], originPqHosts: [] }, radar: [], logpush: [] },
+  nothing: { dns: { proxiedWeb: 0, counts: { direct: 0 }, directOrigins: [] }, analytics: { visitorTlsRequests: 0, visitorPqShare: null, originGroups: [], originPqHosts: [] }, radar: [], logpush: [] },
 };
 const ACCOUNTS = {
   good: {},
+  workerPass: { workers: { domains: ['example.com app'], active: [], calls: ['app api.partner.example'], tests: { 'api.partner.example': 'pass' }, cut: false } },
+  workerFail: { workers: { domains: ['example.com app'], active: [], calls: ['app api.partner.example'], tests: { 'api.partner.example': 'fail' }, cut: false } },
   bad: { tunnels: ['old healthy conns=1 versions=2024.1.0'], deviceDefaultProfile: { tunnelProtocol: 'wireguard' }, deviceProfiles: ['a:wireguard'], ipsecTunnels: [{ name: 'b', applianceSite: false }], greTunnels: 1 },
   unused: { tunnels: [], deviceDefaultProfile: 'NOT_FOUND', deviceProfiles: [], ipsecTunnels: 'NOT_ENTITLED', greTunnels: 'NOT_ENTITLED' },
 };
-const LEVEL = { 'Not ready': 0, 'Not confirmed': 0, 'Partly ready': 1, 'Mostly ready': 2, Ready: 3 };
+const LEVEL = { 'Not ready': 0, 'Not fully verified': 0, 'Partly ready': 1, 'Mostly ready': 2, Ready: 3 };
 const variants = Object.entries(ZONES).flatMap(([zn, zo]) => Object.entries(ACCOUNTS).map(([an, ao]) => [`${zn}/${an}`, collection([zone(zo)], account(ao))]));
-const reads = [...ZONE_READS.map((p) => ['zones', 0, ...p]), ...ACCT_READS.map((k) => ['accountLevel', k]), ['accountLevel']];
+const reads = [...ZONE_READS.map((p) => ['zones', 0, ...p]), ...ACCT_READS.map((k) => ['accountLevel', k]), ...['domains', 'active', 'calls', 'tests'].map((k) => ['accountLevel', 'workers', k]), ['accountLevel']];
 
 test('a failed read never raises the score or the label, for one or two failed reads', () => {
   let n = 0;
@@ -266,7 +306,7 @@ test('the report claims nothing about zones that it could not read', () => {
   const dark = zone({ name: 'dark.example', id: '2'.repeat(32) });
   for (const p of ZONE_READS) { let x = dark; p.slice(0, -1).forEach((k) => { x = x[k]; }); if (typeof x === 'object') x[p.at(-1)] = p[0] === 'analytics' ? { error: 'NO_PERMISSION' } : 'NO_PERMISSION'; }
   dark.rules = {}; dark.radar = [];
-  for (const over of [{}, { dns: { proxiedWeb: 1, counts: { tunnel: 1 }, directOrigins: [] }, analytics: UNMEASURED }]) for (const [lang, re] of [['en', /\b(every|no) zone|all (proxied|origins)|^The zones|today's origins/i], ['de', /\b(jede|keine) Zone|alle (Hostnamen|Origins)|^Die Zonen|heutige Origins/i]]) {
+  for (const over of [{}, { dns: { proxiedWeb: 1, counts: { direct: 0, tunnel: 1 }, directOrigins: [] }, analytics: UNMEASURED }]) for (const [lang, re] of [['en', /\b(every|no) zone|all (proxied|origins)|^The zones|today's origins/i], ['de', /\b(jede|keine) Zone|alle (Hostnamen|Origins)|^Die Zonen|heutige Origins/i]]) {
     const R = run(collection([zone(over), dark]), { lang });
     const claims = [...R.inPlace, ...R.areas.flatMap((a) => [a.stat, a.why]), ...R.findings.map((f) => f.finding)].filter((x) => re.test(x));
     assert.deepEqual(claims, []);
@@ -304,4 +344,152 @@ test('checks.md documents every finding ID of the rules engine', () => {
 test('evidence input has limits', () => {
   assert.throws(() => readEvidence({ originTests: 'x'.repeat(200001) }));
   assert.equal(readEvidence({ originTests: originTest('PASS').text + '\n' + originTest('FAIL').text }).originTests.length, 2);
+});
+
+// ---- Evidence that must not count ----
+const READY = (R) => R.facts.label === 'Ready' || R.facts.score === 100;
+const partner = (result, o = {}) => originTest(result, { target: 'api.partner.example:443', sni: 'api.partner.example', ...o });
+
+test('IPsec output counts only for one established SA with negotiated ML-KEM', () => {
+  const result = (text, others) => parseIpsecProof({ name: 'branch-1', text }, others).result;
+  const up = 'branch-1: #1, ESTABLISHED, IKEv2\n';
+  assert.equal(result(up + '  AES_GCM_16-256/PRF_HMAC_SHA2_384/ECP_384/KE1_ML_KEM_768'), 'PASS');
+  assert.equal(result('Tunnel-id Status\n1 READY\n DH Grp:20\n AKE1: 36'), 'PASS');
+  assert.equal(result('name: branch-1\nstatus: established 100-90s ago\nIKE SA: created 1/1 established 1/1\naddke1: ML-KEM-1024'), 'PASS');
+  assert.equal(result(up + '  AES_GCM_16-256/PRF_HMAC_SHA2_384/ECP_384'), 'FAIL');
+  for (const text of [
+    up + '  ECP_384\nConfigured proposals:\n  ECP_384/KE1_ML_KEM_768', up + 'DH Grp:20\nAdditional KE: ML-KEM-768 not negotiated', up + 'DH Grp:20\nML-KEM-768: disabled',
+    'Established: no\nML-KEM-768', 'never established\nML-KEM-768', '0 established, 1 connecting\nML-KEM-768', 'SA could not be established\nML-KEM-768', 'not yet established\nML-KEM-768',
+    'SA NOT READY\nML-KEM-768', 'status: down\nlast established: yesterday\nML-KEM-768', 'proposal aes256-ecp384-ke1_mlkem768', up + 'ECP_384\nbranch-2: #2, ESTABLISHED, IKEv2\n KE1_ML_KEM_768', '',
+  ]) assert.equal(result(text), 'UNKNOWN', text);
+  assert.equal(result('branch-2: #2, ESTABLISHED, IKEv2\n KE1_ML_KEM_768', ['branch-1', 'branch-2']), 'UNKNOWN');
+});
+
+test('a test that reaches Cloudflare is no proof, also when the DNS record names that host', () => {
+  const dns = { proxiedWeb: 2, counts: { direct: 2 }, directOrigins: ['example.com A 20.50.2.1', 'www.example.com CNAME example.com'] };
+  const c = collection([zone({ plan: 'Free Website', analytics: UNMEASURED, dns })]);
+  const edge = run(c, { originTests: [originTest('PASS', { sni: 'example.com' }), originTest('PASS', { target: 'example.com:443' })] });
+  assert.equal(READY(edge), false);
+  assert.deepEqual(edge.facts.directOrigins, { total: 2, withEvidence: 1 });
+  assert.equal(READY(run(c, { originTests: [originTest('PASS', { sni: 'example.com' }), originTest('PASS')] })), true);
+  const other = collection([zone({ dns: { counts: { otherZone: 1 }, otherZone: ['shop.example.com CNAME shop.example.com.cdn.cloudflare.net'] } })]);
+  assert.equal(statusOf(run(other, { originTestsComplete: true, originTests: [originTest('PASS', { target: 'shop.example.com.cdn.cloudflare.net:443', sni: 'shop.example.com' })] }), 'O6p'), 'Unverified');
+  assert.equal(statusOf(run(other, { originTestsComplete: true, originTests: [originTest('PASS')] }), 'O6p'), 'Unverified', 'the statement never covers a listed record without a test');
+  assert.equal(READY(run(other, { originTests: [originTest('PASS', { target: '20.7.7.7:443', sni: 'shop.example.com' })] })), true);
+});
+
+test('the statement that the tests cover everything needs usable tests', () => {
+  const c = collection([zone({ originComplianceModes: ['pqh'], loadBalancers: ['lb.example.com'] })]);
+  for (const originTests of [[], [partner('INVALID')], [partner('NO_TLS_ANSWER')], [partner('PASS'), partner('INVALID', { sni: 'b.example' })]]) {
+    const R = run(c, { originTests, originTestsComplete: true });
+    assert.deepEqual([statusOf(R, 'O4'), statusOf(R, 'O6p')], ['Amber', 'Unverified']);
+    assert.match(R.coverage.join(' '), /statement that the origin tests cover every target doesn't count/);
+  }
+  assert.equal(statusOf(run(c, { originTests: [partner('PASS')], originTestsComplete: true }), 'O6p'), 'Green');
+});
+
+test('an interrupted or quoted output never takes the result of the next one', () => {
+  const cut = originTest('PASS').text.split('\n').slice(0, 2).join('\n');
+  const both = cut + '\n' + originTest('PASS', { target: '20.1.1.1:443' }).text;
+  assert.deepEqual(splitOriginTests(both).map((x) => parseOriginTest(x.name, x.text)).map((o) => [o.addr, o.result]), [['20.50.2.1', 'UNKNOWN'], ['20.1.1.1', 'PASS']]);
+  assert.deepEqual(splitOriginTests(both.replace(/^/gm, '> ')).length, 2);
+  assert.equal(parseOriginTest('x', originTest('PASS').text.replace('RESULT: PASS', 'RESULT: compliant')).result, 'UNKNOWN');
+});
+
+test('a retest without a result and a test on another port replace nothing', () => {
+  const pick = (...xs) => latestTests(xs.map((x) => parseOriginTest(x.name, x.text))).map((o) => o.port + o.result);
+  const at = (n) => ({ date: `2026-12-22T09:0${n}:00Z` });
+  assert.deepEqual(pick(originTest('FAIL', at(1)), originTest('NO_TLS_ANSWER', at(2))), ['443FAIL']);
+  assert.deepEqual(pick(originTest('FAIL', at(1)), originTest('PASS', { ...at(2), target: '20.50.2.1:8443' })), ['443FAIL', '8443PASS']);
+  assert.deepEqual(pick(originTest('PASS', at(1)), originTest('FAIL', at(1))), ['443FAIL']);
+  const c = collection([zone({ analytics: UNMEASURED, plan: 'Free Website' })]);
+  assert.equal(statusOf(run(c, { originTests: [originTest('PASS', { target: '20.50.2.1:8443' })] }), 'O3u'), 'Unverified');
+});
+
+test('a wildcard record gets no evidence from a more specific record', () => {
+  const dns = { proxiedWeb: 2, counts: { direct: 2 }, directOrigins: ['www.example.com A 20.50.2.1', '*.example.com A 20.99.9.9'] };
+  assert.deepEqual(run(collection([zone({ dns })])).facts.directOrigins, { total: 2, withEvidence: 1 });
+  const mapped = { originPqHosts: ['www.example.com', 'app.example.com'], wildcardHosts: ['app.example.com *.example.com'] };
+  assert.deepEqual(run(collection([zone({ dns, analytics: mapped })])).facts.directOrigins, { total: 2, withEvidence: 2 });
+});
+
+test('a list that is only partly read counts as unread', () => {
+  assert.equal(statusOf(run(collection([zone({ dns: { partial: true } })])), 'O0'), 'Unverified');
+  assert.equal(statusOf(run(collection([zone({ edgeCerts: { partial: true } })])), 'C0'), 'Unverified');
+  assert.equal(statusOf(run(collection([zone()], account({ tunnelsPartial: true }))), 'Z0'), 'Unverified');
+});
+
+test('only rules that name exact hostnames are narrowed', () => {
+  const rule = (expr, dns) => statusOf(run(collection([zone({ ...(dns ? { dns } : {}), rules: { http_config_settings: { total: 1, relevant: [{ desc: 'Legacy', enabled: true, action: 'set_config', expr, ssl: 'off' }] } } })])), 'O1r');
+  for (const expr of ['(http.host eq "shop.example.com") or (http.request.uri.path contains "/old")', 'http.host in $hosts and http.request.uri.path eq "/app"', 'ends_with(lower(http.host), ".example.com")', 'not http.host eq "shop.example.com"', 'http.host ne "shop.example.com"', 'http.host eq "www.example.com" and http.request.uri.path contains "/x"', 'x'.repeat(160)]) assert.equal(rule(expr), 'Amber', expr);
+  for (const expr of ['http.host eq "why-not-us.example.net"', '(http.host eq "a.example.com") or (http.host eq "b.example.com")', 'http.host in {"a.example.com" "b.example.com"}', '(http.host eq "a.example.com" and starts_with(http.request.uri.path, "/not"))']) assert.equal(rule(expr), undefined, expr);
+  const wild = { counts: { direct: 1 }, directOrigins: ['*.example.com A 20.50.2.1'] };
+  assert.equal(rule('http.host eq "api.example.com"', wild), 'Amber');
+  assert.equal(statusOf(run(collection([zone({ dns: wild, pageRuleTlsOverrides: ['api.example.com/* ssl="off"'] })])), 'O1r'), 'Amber');
+});
+
+test('an account without an active zone is not ready', () => {
+  const R = run(collection([zone({ status: 'pending' })]));
+  assert.deepEqual([R.facts.label, READY(R)], ['Not fully verified', false]);
+});
+
+test('pqh turns Red only through a destination of the same zone', () => {
+  const tunnel = zone({ name: 'example.org', id: '2'.repeat(32), originComplianceModes: ['pqh'], dns: { counts: { direct: 0, tunnel: 1 }, directOrigins: [] }, analytics: UNMEASURED, radar: [] });
+  const R = run(collection([zone({ loadBalancers: ['lb.example.com'] }), tunnel]), { originTests: [originTest('FAIL', { target: '20.9.9.9:443', sni: 'lb.example.com' })] });
+  assert.notEqual(statusOf(R, 'O4'), 'Red');
+  const none = run(collection([zone({ originComplianceModes: ['pqh'], analytics: { originNoneHosts: ['app.example.com NONE 10 [notInDns]'] } })]));
+  assert.equal(statusOf(none, 'O4'), 'Amber');
+});
+
+test('evidence in the collection and on the command line add up', () => {
+  const c = collection([zone({ analytics: UNMEASURED })], undefined, { evidence: readEvidence({ originTests: originTest('FAIL').text }) });
+  assert.equal(statusOf(run(c, { originTestsComplete: true }), 'O7f'), 'Amber');
+  assert.equal(statusOf(run(c, { originTests: [partner('PASS')] }), 'O7f'), 'Amber');
+});
+
+test('weaker encryption never gets a better label', () => {
+  const label = (ssl) => LEVEL[run(collection([zone({ settings: { ssl }, analytics: UNMEASURED })])).facts.label];
+  for (const ssl of ['off', 'flexible', 'full']) assert.ok(label(ssl) <= label('strict'), ssl);
+});
+
+test('a stored report without evidence data claims none', () => {
+  const R = run(collection());
+  const old = { ...R, meta: { ...R.meta, rulesVersion: '2026-12-17' }, facts: { score: 67, label: 'Mostly ready', scoredCount: 3, infoCount: 4 } };
+  for (const text of [renderMarkdown(old, { checksMd }), renderHtml(old, { css, checksMd })]) { assert.match(text, /Evidence not recorded/); assert.doesNotMatch(text, /Evidence for \d of/); }
+});
+
+test('odd input does not stop a run', () => {
+  for (const prev of [{ meta: {} }, { meta: { collectedAt: '2026-12-01T00:00:00Z' }, findings: [null], areas: 'x' }, { meta: { collectedAt: '2026-12-01T00:00:00Z' }, findings: 'x' }]) assert.ok(run(collection(), { previousReport: prev }).facts);
+  const started = Date.now();
+  readEvidence({ originTests: '\n'.repeat(200000), ipsecProofs: '\n'.repeat(200000) });
+  assert.ok(Date.now() - started < 1000);
+  const R = run(collection([zone({ dns: { directOrigins: ['compliant.example.com A 20.50.2.1'] }, analytics: UNMEASURED })]));
+  assert.deepEqual(validateReport(R, checksMd).errors, []);
+});
+
+test('an uploaded certificate from Google Trust Services names the planned revocation', () => {
+  const c1 = (issuer) => run(collection([zone({ customCerts: [{ ...p256, issuer }] })])).findings.find((f) => f.id === 'C1');
+  assert.match(c1('GoogleTrustServices').why, /revoke/);
+  assert.doesNotMatch(c1('DigiCert').why, /revoke/);
+});
+
+test('F17: only Enterprise zones ask for a Logpush check', () => {
+  const l1 = (plan) => statusOf(run(collection([zone({ plan, logpush: 'NO_PERMISSION' })])), 'L1u');
+  assert.deepEqual([l1('Enterprise Website'), l1('Free Website')], ['Unverified', undefined]);
+});
+
+test('pqh never lowers the score without a failed destination, also when a read fails', () => {
+  for (const zo of [{}, { analytics: UNMEASURED }, { dns: WORKER, workerRoutes: 1, workerScripts: ['app'] }]) for (const acct of [account(), worker('pass'), worker('untested')]) {
+    const [off, on] = [[], ['pqh']].map((originComplianceModes) => collection([zone({ ...zo, originComplianceModes })], acct));
+    for (const p of [null, ...reads.filter((x) => x.at(-1) !== 'originComplianceModes' && x.length > 1)]) {
+      const [a, b] = [off, on].map((c) => run(p ? setAt(c, p, 'NO_PERMISSION') : c).facts.score);
+      assert.ok(b >= a, `${JSON.stringify(zo)} ${p}: ${a} to ${b}`);
+    }
+  }
+});
+
+test('a finding that other rules dropped is not resolved', () => {
+  const before = run(collection([zone({ analytics: classical() })]));
+  assert.ok(run(collection(), { previousReport: before }).delta.resolved.includes('O3'));
+  assert.deepEqual(run(collection(), { previousReport: { ...before, meta: { ...before.meta, rulesVersion: '2026-12-17' } } }).delta.resolved, []);
 });

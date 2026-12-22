@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { collectorCode, mergeBatches } from '../scripts/lib/collector.mjs';
+import { collectorCode, collectAll, mergeBatches } from '../scripts/lib/collector.mjs';
 import { run, statusOf } from './fixtures.mjs';
 
 const source = fs.readFileSync(new URL('../scripts/collect.js', import.meta.url), 'utf8');
@@ -31,17 +31,18 @@ const responses = (over = {}) => ({
 
 async function collect(over = {}) {
   const table = responses(over), calls = [];
-  const cloudflare = { request: async ({ method, path, body }) => {
+  const cloudflare = { request: async ({ method, path, body, query }) => {
     calls.push(method + ' ' + path);
     if (path === '/graphql') {
+      if (/workersInvocationsAdaptive/.test(body.query)) return { result: null, data: { viewer: { accounts: [over.workers || { active: [], calls: [] }] } } };
       const zones = [/legacy:http/.test(body.query)
         ? { legacy: [group(6, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'block', botManagementDecision: 'automated' }), group(3, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'unknown', botManagementDecision: 'likely_automated' }), group(1, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2', securityAction: 'unknown', botManagementDecision: 'likely_human' })], draft: [] }
         : { client: [group(90, { clientTlsKeyExchangeGroup: 'X25519MLKEM768', clientSslProtocol: 'TLSv1.3' }), group(10, { clientTlsKeyExchangeGroup: 'NONE', clientSslProtocol: 'TLSv1.2' })], origin: [group(100, { originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })],
-          originHosts: [group(100, { clientRequestHTTPHost: 'www.example.com', originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })], legacyHosts: [group(10, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2' })], topHosts: [] }];
+          originHosts: over.originHosts || [group(100, { clientRequestHTTPHost: 'www.example.com', originTlsKeyExchangeGroup: 'X25519Kyber768Draft00' })], legacyHosts: [group(10, { clientRequestHTTPHost: 'www.example.com', clientSslProtocol: 'TLSv1.2' })], topHosts: [] }];
       return { result: null, data: { viewer: { zones } } };
     }
     const r = table[path];
-    if (typeof r === 'function') return r();
+    if (typeof r === 'function') return r(query);
     if (r === undefined && /rulesets/.test(path)) throw new Error('Cloudflare API error: HTTP 404 {"errors":[]}');
     return { result: r === undefined ? [] : r, result_info: { total_pages: 1, total_count: Array.isArray(r) ? r.length : 0 } };
   } };
@@ -70,7 +71,7 @@ test('the collection carries what the rules need', async () => {
   assert.deepEqual(z.analytics.originPqHosts, []);
   assert.deepEqual(c.accountLevel.ipsecTunnels, [{ name: 'hq', applianceSite: true, applianceVersions: ['2026.2.0'] }, { name: 'branch-1', applianceSite: false }]);
   const R = run(c);
-  assert.deepEqual(['O1r', 'O3d', 'V6', 'Z3'].map((id) => statusOf(R, id)), ['Red', 'Amber', 'Amber', 'Unverified']);
+  assert.deepEqual(['O1r', 'O3d', 'V6', 'Z3'].map((id) => statusOf(R, id)), ['Amber', 'Amber', 'Info', 'Unverified']);
 });
 
 test('the client key type comes from the certificate', async (t) => {
@@ -86,4 +87,63 @@ test('the client key type comes from the certificate', async (t) => {
   const cert = (pem) => ({ signature: 'SHA256WithRSA', certificate: pem, certificate_authority: { name: 'ca' } });
   const { c } = await collect({ [P + '/client_certificates']: [cert(make('p256', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256')), cert(make('p384', 'ec', '-pkeyopt', 'ec_paramgen_curve:secp384r1')), cert(make('rsa2', 'rsa:2048')), cert(make('rsa3', 'rsa:3072')), cert('no certificate')] });
   assert.deepEqual(c.zones[0].clientMtlsCerts.keys, { 'ECDSA P-256': 1, 'ECDSA P-384': 1, 'RSA 2048': 1, 'RSA 3072': 1, unknown: 1 });
+});
+
+test('F10: the collector finds and tests the hosts that Workers call', async () => {
+  const dim = (scriptName, hostname) => ({ dimensions: { scriptName, hostname } });
+  const { c, calls } = await collect({
+    [P + '/dns_records']: [{ name: 'app.example.com', type: 'AAAA', content: '100::', proxied: true }],
+    [P + '/workers/routes']: [{ pattern: 'example.com/*', script: 'router' }], [A + '/workers/domains']: [{ zone_name: 'example.com', service: 'app' }],
+    '/radar/post_quantum/tls/support': ({ host }) => ({ result: { kexName: 'x', pq: host !== 'old.partner.example', bugs: {} } }),
+    workers: { active: [dim('app'), dim('router'), dim('__unknown__')], calls: [dim('app', 'api.partner.example'), dim('app', 'OLD.partner.example'), dim('app', '10.0.0.1'), dim('app', 'db.internal')] },
+  });
+  const W = c.accountLevel.workers;
+  assert.deepEqual([W.domains, W.active, W.cut], [['example.com app'], ['router'], false]);
+  assert.deepEqual(W.tests, { 'api.partner.example': 'pass', 'old.partner.example': 'fail', '10.0.0.1': 'untested', 'db.internal': 'untested' });
+  assert.deepEqual([...new Set(calls.filter((x) => !x.startsWith('GET ')))], ['POST /graphql']);
+  const R = run(c);
+  assert.deepEqual([statusOf(R, 'O6'), statusOf(R, 'O6u')], ['Amber', 'Unverified']);
+  assert.match(R.findings.find((f) => f.id === 'O6').finding, /old\.partner\.example/);
+});
+
+test('F11: an account block that is too large for one zone is fetched alone', async () => {
+  const zones = ['a', 'b', 'c', 'd'], asked = [];
+  const mcp = (tooLarge) => ({ execute: async (code) => {
+    const n = (k) => Number(new RegExp(`const ${k} = (\\d+);`).exec(code)[1]), limit = n('ZONE_LIMIT'), offset = n('ZONE_OFFSET'), skip = /const SKIP_ACCOUNT = true;/.test(code);
+    asked.push([offset, limit, skip]);
+    if (tooLarge(limit, skip)) throw Object.assign(new Error('truncated'), { truncated: true });
+    return { collectedAt: '2026-12-22T10:00:00Z', zones: zones.slice(offset, offset + limit).map((id) => ({ id })), accountLevel: skip ? undefined : { tunnels: [] }, stats: {}, batch: { inScope: 4, inBatch: Math.min(limit, 4 - offset), nextOffset: offset + limit < 4 ? offset + limit : null } };
+  } });
+  const one = await collectAll(mcp((limit, skip) => !skip && limit > 0), source, { accountId: ACC });
+  assert.deepEqual([one.collection.zones.map((z) => z.id), one.collection.accountLevel], [zones, { tunnels: [] }]);
+  assert.deepEqual(asked, [[0, 3, false], [0, 1, false], [0, 0, false], [0, 3, true], [3, 3, true]]);
+  const none = await collectAll(mcp((limit, skip) => !skip), source, { accountId: ACC });
+  assert.deepEqual([none.collection.zones.length, none.collection.accountLevel], [4, null]);
+});
+
+test('F12: hosts with a real origin come first when the list is cut', async () => {
+  const names = [...Array(30)].map((_, i) => `t${i}.example.com`);
+  const { c } = await collect({
+    [P + '/dns_records']: [...names.map((name) => ({ name, type: 'CNAME', content: 'x.cfargotunnel.com', proxied: true })), { name: 'www.example.com', type: 'A', content: '20.50.2.1', proxied: true }],
+    originHosts: [...names, 'www.example.com'].map((h, i) => group(1000 - i, { clientRequestHTTPHost: h, originTlsKeyExchangeGroup: 'NONE' })),
+  });
+  const hosts = c.zones[0].analytics.originNoneHosts;
+  assert.equal(hosts.length, 25);
+  assert.equal(hosts[0], 'www.example.com NONE 970 [direct]');
+  assert.equal(c.zones[0].analytics.originHostsCut, false);
+});
+
+test('a CNAME and a wildcard lead to the record that decides the origin', async () => {
+  const { c } = await collect({
+    [P + '/dns_records']: [{ name: 'example.com', type: 'A', content: '20.50.2.1', proxied: true }, { name: 'www.example.com', type: 'CNAME', content: 'example.com', proxied: true }, { name: '*.example.com', type: 'CNAME', content: 'x.cfargotunnel.com', proxied: true }],
+    originHosts: [group(5, { clientRequestHTTPHost: 'app.example.com', originTlsKeyExchangeGroup: 'NONE' })],
+  });
+  assert.deepEqual(c.zones[0].dns.directOrigins, ['example.com A 20.50.2.1', 'www.example.com A 20.50.2.1']);
+  assert.deepEqual(c.zones[0].analytics.originNoneHosts, ['app.example.com NONE 5 [tunnel]']);
+});
+
+test('F19: Sign out ends only the session of the tool', () => {
+  const ui = fs.readFileSync(new URL('../worker/src/ui.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(ui, /cdn-cgi\/access\/logout/);
+  assert.match(ui, /\$\('#signout'\)\.onclick=async\(\)=>\{await api\('\/api\/logout',\{method:'POST'/);
 });

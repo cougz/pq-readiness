@@ -4,44 +4,51 @@ export const RULES_VERSION = '2026-12-22';
 export const STATUS = ['Red', 'Amber', 'Unverified', 'Green', 'Info', 'Not checked'];
 // Order in which findings are listed.
 export const RANK = { Red: 0, Amber: 1, Unverified: 2, Green: 3, Info: 4, 'Not checked': 5 };
-// Order in which a check decides its area. Unverified comes before Amber, because an area that lacks
-// evidence can hide a Red.
-export const AREA_RANK = { Red: 0, Unverified: 1, Amber: 2, Green: 3 };
 export const AREA_OF = { G: 0, V: 1, C: 2, O: 3, A: 4, Z: 5, L: 6, D: 7 };
 export const areaOfId = (id) => AREA_OF[String(id || '?')[0]];
-export const worstStatus = (list) => list.filter((s) => s in AREA_RANK).sort((a, b) => AREA_RANK[a] - AREA_RANK[b])[0] || null;
 
-const POINTS = { Green: 10, Amber: 5, Unverified: 0, Red: 0 };
-// An unverified check counts like the worst result it can have, so a failed read can never raise the score.
-// The rules engine writes that value to `points`, and the best possible value to `maxPoints`.
-export const areaPoints = (a) => (a && a.status in POINTS ? (a.status === 'Unverified' && typeof a.points === 'number' ? a.points : POINTS[a.status]) : null);
+const POINTS = { Green: 10, Amber: 5, Red: 0 };
+// Areas 4 and 7 only carry information. In the others, missing data stays in the total.
+const SCORED = [1, 2, 3, 5, 6];
+export const isUnverified = (a) => a.status === 'Unverified' || (a.status === 'Not checked' && SCORED.includes(a.id));
+// Unverified counts like the worst result it can have: 0 for a failed read, 5 for something that nobody tested yet.
+// A flat 5 for both would raise the score whenever a read that hides a Red fails.
+export const areaPoints = (a) => (!a ? null : isUnverified(a) ? (typeof a.points === 'number' ? a.points : 0) : a.status in POINTS ? POINTS[a.status] : null);
+
+// The status of an area from its checks. An open check decides the area only if it can be worse than what is known.
 export function areaResult(checks) {
-  const status = worstStatus(checks.map((c) => c.status)) || (checks.length ? 'Info' : 'Not checked');
-  if (status !== 'Unverified') return { status };
-  const known = checks.filter((c) => c.status !== 'Unverified' && c.status in POINTS).map((c) => POINTS[c.status]);
-  const open = checks.filter((c) => c.status === 'Unverified').map((c) => POINTS[c.worst || 'Amber']);
-  return { status, points: Math.min(...known, ...open), maxPoints: Math.min(10, ...known) };
+  const has = (s) => checks.some((c) => c.status === s);
+  const open = checks.filter((c) => c.status === 'Unverified');
+  const known = ['Red', 'Amber', 'Green'].find(has);
+  const rest = open.length ? { openChecks: open.length } : {};
+  if (known === 'Red') return { status: 'Red', ...rest };
+  if (open.some((c) => c.worst === 'Red')) return { status: 'Unverified', points: 0, maxPoints: known ? POINTS[known] : 10, ...rest };
+  if (known === 'Amber') return { status: 'Amber', ...rest };
+  if (open.length) return { status: 'Unverified', points: 5, maxPoints: 10, ...rest };
+  return { status: known || (checks.length ? 'Info' : 'Not checked') };
 }
 
 export function computeScore(areas, scoring = {}) {
   const list = (areas || []).filter((a) => a.id >= 1 && a.id <= 7);
-  const scored = list.filter((a) => a.status in POINTS);
+  const scored = list.filter((a) => areaPoints(a) !== null);
   const of = (s) => scored.filter((a) => a.status === s);
-  const percent = (points) => (scored.length ? Math.round((points / (scored.length * 10)) * 100) : null);
-  const points = scored.reduce((s, a) => s + areaPoints(a), 0);
-  const reds = of('Red'), open = of('Unverified'), greens = of('Green');
+  const total = (f) => (scored.length ? Math.round((scored.reduce((s, a) => s + f(a), 0) / (scored.length * 10)) * 100) : null);
+  const score = total(areaPoints);
+  const reds = of('Red'), ambers = of('Amber'), greens = of('Green'), open = scored.filter(isUnverified);
   const inPath = (a) => a.id === 1 || a.id === 3;
+  // An unread setting can hide a Red.
+  const blind = open.filter((a) => areaPoints(a) === 0);
   const redInPath = reds.some(inPath);
   let label;
   if (redInPath && scoring.redCoversMostTraffic !== false) label = 'Not ready';
-  // No level without evidence for visitors and origins, or while an unread setting can hide a Red.
-  else if (!scored.length || open.some(inPath)) label = 'Not confirmed';
+  else if (!scored.length || blind.some(inPath)) label = 'Not fully verified';
   else if (reds.length) label = 'Partly ready';
-  else if (open.some((a) => areaPoints(a) === 0)) label = 'Not confirmed';
-  else if (greens.length === scored.length) label = 'Ready';
+  else if (blind.length || open.length * 2 >= scored.length) label = 'Not fully verified';
+  else if (!open.length && !scored.some((a) => a.openChecks) && ambers.length <= 1 && score >= 75) label = 'Ready';
   else label = greens.length * 2 >= scored.length ? 'Mostly ready' : 'Partly ready';
   return {
-    score: percent(points), label, maxScore: percent(points + open.reduce((s, a) => s + (a.maxPoints ?? 10) - areaPoints(a), 0)),
+    score, label,
+    minScore: total((a) => (isUnverified(a) ? 0 : areaPoints(a))), maxScore: total((a) => (isUnverified(a) ? a.maxPoints ?? 10 : areaPoints(a))),
     scoredCount: scored.length, verifiedCount: scored.length - open.length, unverifiedCount: open.length,
     infoCount: list.filter((a) => a.status === 'Info').length,
     needsTrafficFlag: redInPath && typeof scoring.redCoversMostTraffic !== 'boolean',
@@ -53,5 +60,7 @@ export function reportScore(R) {
   const now = computeScore(R.areas, R.scoring || {});
   const f = R.facts || {};
   if (!R.meta || !R.meta.rulesVersion || R.meta.rulesVersion === RULES_VERSION || !f.label) return now;
-  return { ...now, score: f.score ?? null, label: f.label };
+  // Reports before 2026-12-22 don't say how much evidence they had.
+  const known = typeof f.verifiedCount === 'number';
+  return { ...now, score: f.score ?? null, label: f.label, minScore: f.minScore ?? null, maxScore: f.maxScore ?? null, verifiedCount: known ? f.verifiedCount : null, unverifiedCount: known ? f.unverifiedCount || 0 : 0, scoredCount: f.scoredCount ?? now.scoredCount };
 }
