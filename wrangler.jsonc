@@ -4,13 +4,19 @@
   "main": "worker/src/index.js",
   "compatibility_date": "2026-11-01",
   // The Worker refuses every request until Cloudflare Access protects it (see README).
-  "workers_dev": true,
+  // Served only on the custom domain below, so no workers.dev hostname bypasses Access.
+  "workers_dev": false,
   "preview_urls": false,
   // Variables set in the dashboard survive a deploy.
+  "routes": [{ "pattern": "pq-readiness.tim-seiffert.me.cloudflare.dev", "custom_domain": true }],
   "keep_vars": true,
+  // Pins the Worker to its Access app. Both must be set; the Worker fails closed without them.
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "https://cf-tim-seiffert-individual-account.cloudflareaccess.com",
+    "ACCESS_AUD": "01d77aa14aec2d8c0c303bd5dced9ba99a2a7d96374a42ae429692e1dea20af7"
+  },
   "ai": { "binding": "AI", "remote": true },
-  // Placeholder ID. The Deploy to Cloudflare button replaces it; for a manual deploy, remove "id" and Wrangler creates the namespace.
-  "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
+  "kv_namespaces": [{ "binding": "KV", "id": "26b7e4f63f1b460aaf690762f53d64d6" }],
   "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "pq-readiness-reports" }],
   "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "AssessmentRun" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AssessmentRun"] }],
