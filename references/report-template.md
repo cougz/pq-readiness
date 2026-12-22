@@ -62,6 +62,7 @@ Status is never colour alone; each status has its own glyph (check, triangle, cr
 | `actions.week[]`, `actions.quarter[]`, `actions.programme[]` | `{text, refs?}`; `refs` lists finding IDs and renders as links |
 | `timeline[]` | `{date, label, highlight?}`. Use the public deadlines (15 Jan, 23 Feb and 15 Mar 2027) and the rerun date |
 | `coverage[]` | Evidence that doesn't count and why, the analytics window, origin test limits |
+| `notCovered[]` | What the check never looks at, in the same words in every report: Snippets and Cloud Connector, untested targets, internal traffic, code and keys, services outside Cloudflare. The rules engine fills it. Keep it in step with `references/checks.md` and the README |
 | `method[]` | Access route, collector version and stats, GraphQL window, Radar test, who ran origin tests and from where |
 | `methodSources[]` | Extra source keys for the source list, for example `S11` for the Radar test |
 | `scoring.redCoversMostTraffic` | Only when area 1 or 3 is Red. `true` gives Not ready, `false` Partly ready |

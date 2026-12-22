@@ -169,6 +169,19 @@ Ask and record the answers. No traffic light unless the customer answers.
 - Vendors: PQ in procurement and renewals.
 - Crypto inventory (CBOM) started? A named owner? The EU roadmap asks for first steps, including inventories, by the end of 2026 (S24).
 
+## Not covered
+
+Every report lists these limits under **Not covered**. The check doesn't look at:
+
+- Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone. They need read permissions that the collector doesn't request.
+- Origins, load balancer pools, Origin Rules targets, Page Rules targets and custom hostnames with their own origin server, unless a supplied origin test covers them. The check never connects to an origin itself.
+- Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.
+- The code and configuration of origins, Workers and client applications, and private keys of certificates.
+- Services outside Cloudflare, such as identity providers and internal PKI, unless the customer answers the questions in Area 8.
+- Zones outside the selected scope and other accounts.
+
+The result is a conversation aid, not an audit or a certification.
+
 ## Partner services to name per finding
 
 | Service | Covers |

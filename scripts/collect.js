@@ -65,6 +65,7 @@ async () => {
   const OTHER_ZONE = /(^|\.)cdn\.cloudflare\.net\.?$/i;
   const isPQ = (g) => /MLKEM/i.test(g);
   const isDraft = (g) => /Kyber/i.test(g);
+  const DOMAINCONNECT = /^_domainconnect(\.|$)/i; // domain-connect CNAME for a provider, never a website
   const isClassical = (g) => !!g && !isPQ(g) && !isDraft(g) && !["UNK", "NONE", "(empty)"].includes(g);
   const KEEP = ["ssl", "min_tls_version", "tls_1_3", "ciphers", "always_use_https", "automatic_https_rewrites", "security_header", "0rtt", "http3", "ech", "tls_client_auth", "opportunistic_encryption", "origin_max_http_version"];
   const hsts = (v) => { const h = (v && v.strict_transport_security) || {}; return h.enabled ? "on max_age=" + h.max_age + (h.include_subdomains ? " includeSubDomains" : "") + (h.preload ? " preload" : "") : "off"; };
@@ -89,7 +90,7 @@ async () => {
   };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22d", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22e", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -201,7 +202,7 @@ async () => {
       const dns = await pageAll(P + "/dns_records", { per_page: 500 }, 40);
       if (dns.ok) {
         const recs = dns.result;
-        const web = recs.filter((d) => ["A", "AAAA", "CNAME"].includes(d.type) && (d.proxied || !SKIP_DNS.test(d.name)));
+        const web = recs.filter((d) => ["A", "AAAA", "CNAME"].includes(d.type) && !DOMAINCONNECT.test(d.name) && (d.proxied || !SKIP_DNS.test(d.name)));
         const proxied = web.filter((d) => d.proxied);
         // A CNAME to another proxied record of the zone leads to the origin of that record.
         const byName = Object.fromEntries(proxied.map((d) => [d.name, d]));

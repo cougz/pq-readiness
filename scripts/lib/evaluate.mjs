@@ -591,14 +591,22 @@ export function evaluate(collection, opts = {}) {
   // A named group proves a TLS connection to an origin, whatever the DNS record says. The zone totals also show groups
   // of hosts that the cut host list doesn't name.
   const isNamed = (g) => !['NONE', 'UNK', '(empty)', ''].includes(g) && !isPQ(g);
-  const listedGroup = (z, g) => originHosts.some((h) => h.zone === z.name && h.group === g);
   const unlistedHost = (z, g, n) => ({ zone: z.name, host: `${z.name} (${t('host not listed', 'Host nicht gelistet')})`, group: g, n, cls: 'unlisted' });
   const measuredZones = zones.filter((z) => z.analytics && !z.analytics.error);
-  const unlistedGroups = measuredZones.flatMap((z) => parseGroups(z.analytics.originGroups).filter((x) => isNamed(x.g) && !listedGroup(z, x.g)).map((x) => unlistedHost(z, x.g, x.n)));
+  // The zone totals show more requests for a group than the listed hosts explain. A host that was cut from the list,
+  // or that a passed test cleared, still counts then.
+  const unlistedGroups = measuredZones.flatMap((z) => {
+    const totals = new Map();
+    for (const x of parseGroups(z.analytics.originGroups)) if (isNamed(x.g)) totals.set(x.g, (totals.get(x.g) || 0) + x.n);
+    const listed = (g) => sum(originHosts.filter((h) => h.zone === z.name && h.group === g).map((h) => h.n));
+    return [...totals].filter(([g, n]) => n > listed(g)).map(([g, n]) => unlistedHost(z, g, n - listed(g)));
+  });
   const withGroup = [...originHosts.filter((h) => isNamed(h.group)), ...unlistedGroups];
   const classicalHosts = withGroup.filter((h) => !isDraftGroup(h.group));
   const draftHosts = withGroup.filter((h) => isDraftGroup(h.group));
-  const unlistedNone = measuredZones.filter((z) => z.analytics.originNoneOpen === true).map((z) => unlistedHost(z, 'NONE', 0));
+  // Hosts without TLS beyond the query limit matter only where a direct origin or another path could be among them.
+  // On a tunnel-only zone every request without TLS is expected to show NONE.
+  const unlistedNone = measuredZones.filter((z) => z.analytics.originNoneOpen === true && (cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || !ok(z.dns) || hasOtherPath(z))).map((z) => unlistedHost(z, 'NONE', 0));
   const noneUnknown = [...originHosts.filter((h) => h.group === 'NONE' && h.cls === 'notInDns'), ...unlistedNone];
   const noneExpected = originHosts.filter((h) => h.group === 'NONE' && ['tunnel', 'cloudflareProduct', 'originless', 'privateIp'].includes(h.cls));
   const noneTotal = sum(zones.flatMap((z) => parseGroups(z.analytics && z.analytics.originGroups).filter((g) => g.g === 'NONE').map((g) => g.n)));
@@ -1244,6 +1252,16 @@ export function evaluate(collection, opts = {}) {
     };
   });
 
+  // What the check never looks at, in the same words in every report. Keep in step with checks.md and the README.
+  const notCovered = [
+    t('Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone.', 'Snippets, Cloud Connector und andere Cloudflare-Produkte, die Verkehr ohne die Origin-Einstellungen der Zone senden.'),
+    t('Origins, load balancer pools and other targets without a supplied origin test. The check never connects to an origin itself.', 'Origins, Load-Balancer-Pools und andere Ziele ohne gelieferten Origin-Test. Die Prüfung verbindet sich nie selbst mit einem Origin.'),
+    t('Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.', 'Interner Verkehr wie Service Bindings, Durable Objects, Queues und andere Worker-Bindings sowie Hosts außerhalb der letzten 7 Tage der Worker-Analyse.'),
+    t('The code and configuration of origins, Workers and client applications, and the private keys of certificates.', 'Code und Konfiguration von Origins, Workers und Client-Anwendungen sowie die privaten Schlüssel von Zertifikaten.'),
+    t('Services outside Cloudflare, such as identity providers and internal PKI, unless the customer answers the questions in Area 8. The result is not an audit or a certification.', 'Dienste außerhalb von Cloudflare wie Identity Provider und interne PKI, sofern der Kunde die Fragen in Bereich 8 nicht beantwortet. Das Ergebnis ist kein Audit und keine Zertifizierung.'),
+    t('Zones outside the selected scope and other accounts.', 'Zonen außerhalb des gewählten Umfangs und andere Accounts.'),
+  ];
+
   const report = {
     meta: {
       lang: L.de ? 'de' : 'en', customer, accountName: (collection.account && collection.account.name) || collection.accountId,
@@ -1258,6 +1276,7 @@ export function evaluate(collection, opts = {}) {
     actions: byTier,
     timeline,
     coverage,
+    notCovered,
     method,
     methodSources: radarTested.length ? ['S11'] : [],
     ...(Object.keys(scoring).length ? { scoring } : {}),

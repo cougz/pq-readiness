@@ -165,9 +165,10 @@ test('a CNAME that a wildcard answers leads to the record of the wildcard', asyn
 
 test('proxied underscore names, Page Rule origins and empty analytics are not lost', async () => {
   const { c } = await collect({ workers: { active: [], calls: null },
-    [P + '/dns_records']: [{ name: '_api.example.com', type: 'A', content: '20.50.2.9', proxied: true }, { name: '_acme-challenge.example.com', type: 'CNAME', content: 'x.example.net', proxied: false }],
+    [P + '/dns_records']: [{ name: '_api.example.com', type: 'A', content: '20.50.2.9', proxied: true }, { name: '_acme-challenge.example.com', type: 'CNAME', content: 'x.example.net', proxied: false }, { name: '_domainconnect.example.com', type: 'CNAME', content: '_domainconnect.gd.domaincontrol.com', proxied: true }],
     [P + '/pagerules']: [{ status: 'active', targets: [{ constraint: { value: 'www.example.com/*' } }], actions: [{ id: 'resolve_override', value: 'old.example.net' }] }] });
   assert.deepEqual(c.zones[0].dns.directOrigins, ['_api.example.com A 20.50.2.9']);
+  assert.deepEqual(c.zones[0].dns.counts, { direct: 1 });
   assert.equal(c.zones[0].dns.dnsOnlyWebCount, 0);
   assert.deepEqual(c.zones[0].pageRuleOrigins, ['www.example.com/*']);
   assert.equal(c.accountLevel.workers.calls, 'ERROR GraphQL');
