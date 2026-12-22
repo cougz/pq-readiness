@@ -624,3 +624,24 @@ test('an origin on the draft group gets the same label with a stricter setting',
     assert.ok(b.score >= a.score && LEVEL[b.label] >= LEVEL[a.label], `${k}: ${a.score} ${a.label} to ${b.score} ${b.label}`);
   }
 });
+
+test('the closest DNS record decides whether a Worker call reaches an origin', () => {
+  const statuses = (over, result, pqh = []) => {
+    const R = run(collection([zone({ originComplianceModes: pqh, dns: { counts: { direct: 1, tunnel: 1, originless: 1 }, cloudflareNames: ['*.example.com', 'app.example.com'], ...over } })], worker('pass', { calls: ['app api.dev.example.com'], tests: { 'api.dev.example.com': result } })));
+    return [statusOf(R, 'O6'), statusOf(R, 'O4'), R.facts.label === 'Ready' && R.facts.score === 100];
+  };
+  for (const name of ['api.dev.example.com', '*.dev.example.com']) {
+    const over = { dnsOnlyWebCount: 1, dnsOnlyWeb: [`${name} -> 20.4.4.4`] };
+    assert.deepEqual(statuses(over, 'fail'), ['Amber', undefined, false], name);
+    assert.deepEqual(statuses(over, 'fail', ['pqh']), ['Amber', 'Red', false], name);
+    assert.deepEqual(statuses(over, 'untested'), ['Unverified', undefined, false], name);
+  }
+  // The other way round, the proxied wildcard is the closer one and the call goes through Cloudflare.
+  assert.notEqual(statuses({ cloudflareNames: ['*.dev.example.com', 'app.example.com'], dnsOnlyWebCount: 1, dnsOnlyWeb: ['*.example.com -> 20.4.4.4'] }, 'fail')[0], 'Amber');
+});
+
+test('a test on another port clears no measured host', () => {
+  const c = collection([zone({ analytics: classical('shop.example.com', 'X25519Kyber768Draft00'), originComplianceModes: ['pqh'] })]);
+  const at = (port) => run(c, { originTests: [originTest('PASS', { target: '20.6.6.6:' + port, sni: 'shop.example.com' })] });
+  assert.equal(statusOf(at(8443), 'O4'), 'Amber');
+});

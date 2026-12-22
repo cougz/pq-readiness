@@ -382,17 +382,20 @@ export function evaluate(collection, opts = {}) {
   const proxiedNames = [...directRecords, ...otherZoneRecords, ...privateRecords].map((x) => x.name).concat(radar.map((x) => x.host), dnsZones.flatMap((z) => arr(z.dns.cloudflareNames).map((n) => n.toLowerCase())));
   // Without the full list of names, a hostname of the zone may be one that Cloudflare proxies.
   const namesCut = (z) => !Array.isArray(z.dns && z.dns.cloudflareNames) || z.dns.cloudflareNames.length < cnt(z, 'tunnel') + cnt(z, 'originless') + cnt(z, 'cloudflareProduct');
-  const isProxied = (h) => proxiedNames.some((n) => covers(n, h));
+  // The closest record decides, as in DNS. An exact name comes before a wildcard, and a longer wildcard before a shorter one.
+  const closest = (h, names) => names.filter((n) => covers(n, h)).sort((a, b) => (b === h) - (a === h) || b.length - a.length)[0];
   // A DNS-only name that ends at Cloudflare, also through other DNS-only names, doesn't reach an origin directly.
   const dnsOnlyMap = new Map(dnsZones.flatMap((z) => arr(z.dns.dnsOnlyWeb).map((x) => x.split(' ')).map((x) => [x[0].toLowerCase(), hostOf(x[2])])));
-  const endsAtCloudflare = (n) => { let c = dnsOnlyMap.get(n); for (let i = 0; i < 8 && dnsOnlyMap.has(c); i++) c = dnsOnlyMap.get(c); return CF_TARGET.test(c) || isProxied(c); };
-  const dnsOnly = [...dnsOnlyMap.keys()].filter((n) => !endsAtCloudflare(n));
+  const dnsOnlyFor = (h) => { const n = closest(h, [...dnsOnlyMap.keys()]), p = closest(h, proxiedNames); return n && (!p || n === p || closest(h, [n, p]) === n) ? n : undefined; };
+  const isProxied = (h) => !dnsOnlyFor(h) && !!closest(h, proxiedNames);
+  const endsAtCloudflare = (n) => { let c = dnsOnlyMap.get(n); for (let i = 0; i < 8 && dnsOnlyFor(c); i++) c = dnsOnlyMap.get(dnsOnlyFor(c)); return CF_TARGET.test(c) || isProxied(c); };
+  const reachesOrigin = (h) => !!dnsOnlyFor(h) && !endsAtCloudflare(dnsOnlyFor(h));
   // A cut list can miss a DNS-only name that a proxied wildcard seems to cover.
   const dnsOnlyCut = (z) => (z.dns && z.dns.dnsOnlyWebCount) > arr(z.dns && z.dns.dnsOnlyWeb).length;
   const zoneOf = (h) => zones.filter((z) => h === z.name || h.endsWith('.' + z.name)).sort((a, b) => b.name.length - a.name.length)[0];
   const inZones = (h) => !!zoneOf(h);
   const isRecordContent = (o) => directRecords.some((d) => d.content === o.addr);
-  const isEdgeTest = (o) => CF_TARGET.test(o.addr) || (!dnsOnly.includes(o.addr) && (dnsOnlyMap.has(o.addr) || isProxied(o.addr) || (inZones(o.addr) && (!isRecordContent(o) || namesCut(zoneOf(o.addr))))));
+  const isEdgeTest = (o) => CF_TARGET.test(o.addr) || (!reachesOrigin(o.addr) && (!!dnsOnlyFor(o.addr) || isProxied(o.addr) || (inZones(o.addr) && (!isRecordContent(o) || namesCut(zoneOf(o.addr))))));
   const edgeTests = allTests.filter(isEdgeTest);
   const tests = allTests.filter((o) => !isEdgeTest(o) && ['PASS', 'FAIL'].includes(o.result));
   const unusableTests = allTests.filter((o) => !['PASS', 'FAIL'].includes(o.result));
@@ -441,7 +444,7 @@ export function evaluate(collection, opts = {}) {
   const wCalls = wPairs(W.calls), wDomains = wPairs(W.domains);
   // A call to a proxied hostname of these zones goes to a record that O3 already covers. The list of DNS-only names can be cut,
   // so every other hostname needs a result.
-  const callsOf = (scripts) => uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || dnsOnly.includes(h) || !isProxied(h) || (dnsOnlyCut(zoneOf(h)) && !proxiedNames.includes(h))).map((host) => {
+  const callsOf = (scripts) => uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || !isProxied(h) || (dnsOnlyCut(zoneOf(h)) && !proxiedNames.includes(h))).map((host) => {
     const own = otherTests.filter((o) => o.addr === host && o.sni === host && o.port === 443), radarSays = (W.tests || {})[host];
     return { host, state: own.some((o) => o.result === 'FAIL') ? 'fail' : own.length || radarSays === 'pass' ? 'pass' : radarSays === 'fail' ? 'fail' : 'open', unread: !own.length && unread(radarSays) };
   });
@@ -608,7 +611,7 @@ export function evaluate(collection, opts = {}) {
       action: { tier: 'quarter', text: t(`Upgrade the TLS stack of ${list(hs.slice(0, 4).map((h) => h.host))} and run the origin test.`, `Aktualisieren Sie den TLS-Stack von ${list(hs.slice(0, 4).map((h) => h.host))} und führen Sie den Origin-Test aus.`) } } });
   }
   // A passed origin test clears a host that was measured without the standard group.
-  const cleared = (h) => tests.some((o) => o.result === 'PASS' && covers(h.host, o.sni));
+  const cleared = (h) => tests.some((o) => o.result === 'PASS' && covers(h.host, o.sni) && (o.port === 443 || !portMatters(h.zone)));
   if (draftHosts.length) add({ area: 3, id: 'O3d', status: 'Amber', open: draftHosts.some((h) => !cleared(h)), finding: {
     evidence: 'Measured', zones: uniq(draftHosts.map((h) => h.zone)),
     finding: t(`${some(uniq(draftHosts.map((h) => h.host)))} reached the origin with X25519Kyber768Draft00, the draft version of the post-quantum group.`, `${some(uniq(draftHosts.map((h) => h.host)))} erreichten den Origin mit X25519Kyber768Draft00, der Entwurfsversion der Post-Quanten-Gruppe.`),
