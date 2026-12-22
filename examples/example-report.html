@@ -1600,6 +1600,7 @@ body.shots{overflow:visible;height:auto}
       pageInfo.textContent = `${curPage + 1} / ${pages}`;
       prevP.disabled = curPage === 0;
       nextP.disabled = curPage >= pages - 1;
+      if (ctx && ctx.fit) ctx.fit();
     }
 
     filterBtns.forEach((b) => b.addEventListener('click', () => {
@@ -1875,7 +1876,7 @@ body.shots{overflow:visible;height:auto}
       const co = one.querySelector('[data-close-one]'); if (co) co.addEventListener('click', closeOne);
       one.querySelectorAll('[data-print-one]').forEach((b) => b.addEventListener('click', () => window.print()));
     }
-    const ctx = { audio, soundOn: () => sound, ui, openFinding, openZones, openOne, copyForAgent, copyRaw, jumpToFinding };
+    const ctx = { audio, soundOn: () => sound, ui, openFinding, openZones, openOne, copyForAgent, copyRaw, jumpToFinding, fit: () => { if (!isShots && activeIdx >= 0 && layers[activeIdx] && layers[activeIdx].isConnected && !layers[activeIdx].hidden) fitLayer(layers[activeIdx]); } };
     const timeLine = root.querySelector('.deck-time-line');
     const live = root.querySelector('.sr-only');
     const frac = (i) => total === 1 ? 0 : i / (total - 1);
@@ -1924,6 +1925,26 @@ body.shots{overflow:visible;height:auto}
       return inst;
     }
 
+    // Scale a scene down when its content is taller than the space between header and bar.
+    function fitLayer(layer) {
+      if (!layer || layer.hidden) return;
+      const root = layer.querySelector('.r3-scene');
+      if (!root) return;
+      const lay = [...root.children].find((c) => c.className && String(c.className).split(' ').some((x) => x === 'ws-layout' || (x.startsWith('ws-') && x.endsWith('-layout'))));
+      if (!lay) return;
+      lay.style.zoom = '';
+      let z = 1;
+      for (let n = 0; n < 6; n++) {
+        const cs = getComputedStyle(root);
+        const avail = layer.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+        if (!(avail > 0)) break;
+        const h = lay.getBoundingClientRect().height;
+        if (h <= avail + 0.5) break;
+        z = Math.max(0.3, z * ((avail - 1) / h));
+        lay.style.zoom = String(z);
+      }
+    }
+
     function updateChrome(i) {
       counterB.textContent = String(i + 1).padStart(2, '0');
       whereLabel.textContent = scenes[i].where || scenes[i].label || '';
@@ -1957,6 +1978,7 @@ body.shots{overflow:visible;height:auto}
       activeIdx = i;
       updateChrome(i);
       inst.activate();
+      fitLayer(layer);
       resetAutoplay();
     }
     function next() { if (activeIdx < total - 1) go(activeIdx + 1, { dir: 'next' }); }
@@ -2016,6 +2038,12 @@ body.shots{overflow:visible;height:auto}
     // hash
     function fromHash() { const m = /^#(\d+)$/.exec(location.hash || ''); if (!m) return 0; const n = Number(m[1]) - 1; return n >= 0 && n < total ? n : 0; }
     window.addEventListener('hashchange', () => { const i = fromHash(); if (i !== activeIdx) go(i, { force: true }); });
+    const refitAll = () => {
+      if (isShots) layers.forEach((l) => l && fitLayer(l));
+      else if (activeIdx >= 0 && layers[activeIdx]) fitLayer(layers[activeIdx]);
+    };
+    window.addEventListener('resize', refitAll);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitAll);
     // init
     if (isShots) {
       document.body.classList.add('shots');
@@ -2023,7 +2051,9 @@ body.shots{overflow:visible;height:auto}
         const inst = mountLayer(k);
         layers[k].hidden = false;
         inst.activate();
+        fitLayer(layers[k]);
       }
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => layers.forEach((l) => l && fitLayer(l)));
       return { go, next, prev, setSound, setAutoplay, el: deckEl };
     }
     if (isOnepager && one) {

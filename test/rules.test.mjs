@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { evaluate } from '../scripts/lib/evaluate.mjs';
 import { validateReport, renderHtml, renderMarkdown } from '../scripts/lib/render.mjs';
+import { KIT_JS } from '../scripts/lib/wrapped-kit.mjs';
 import { RULES_VERSION, computeScore } from '../scripts/lib/score.mjs';
 import { readEvidence, parseIpsecProof, latestTests, parseOriginTest, splitOriginTests } from '../scripts/lib/evidence.mjs';
 import { merge, zone, account, worker, collection, run, statusOf, areaOf, textOf, originTest, classical, UNMEASURED } from './fixtures.mjs';
@@ -741,4 +742,9 @@ test('every report names what it does not cover, in its own language', () => {
     assert.ok(renderMarkdown(R, { checksMd }).includes(lang === 'en' ? '### Not covered' : '### Nicht abgedeckt'));
     assert.ok(renderHtml(R, { css, checksMd }).includes(lang === 'en' ? 'Not covered' : 'Nicht abgedeckt'));
   }
+});
+
+test('the deck scales a scene that is taller than the space between header and bar', () => {
+  assert.doesNotThrow(() => new Function(KIT_JS));
+  for (const part of ['function fitLayer(layer)', 'lay.style.zoom', 'ctx && ctx.fit', 'window.addEventListener(\'resize\', refitAll)']) assert.ok(KIT_JS.includes(part), part);
 });
