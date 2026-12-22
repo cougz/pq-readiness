@@ -688,3 +688,57 @@ test('a failed own test of a delegated host counts', () => {
   const c = collection([zone({ dns })], worker('pass', { calls: ['app api.dev.example.com'], tests: { 'api.dev.example.com': 'pass' } }));
   assert.equal(statusOf(run(c, { originTests: [originTest('FAIL', { target: 'api.dev.example.com:443', sni: 'api.dev.example.com' })] }), 'O6'), 'Amber');
 });
+
+test('a zone without direct or other-zone records does not flag cut NONE hosts', () => {
+  const tunnel = { proxiedWeb: 600, counts: { direct: 0, otherZone: 0, tunnel: 600 }, directOrigins: [], cloudflareNames: [] };
+  const analytics = { originGroups: ['NONE:2000', 'UNK:10'], originPqHosts: [], originNoneHosts: ['a.example.com NONE 10 [tunnel]'], originNoneOpen: true };
+  const R = (over = {}) => run(collection([zone({ ...over, dns: over.dns ?? tunnel, analytics: { ...analytics, ...(over.analytics || {}) } })]));
+  for (const id of ['O3', 'O3b']) assert.notEqual(statusOf(R(), id), 'Amber');
+  assert.equal(areaOf(R(), 3), areaOf(R({ analytics: { originNoneOpen: false } }), 3), 'same result as a short list');
+  // A custom hostname with its own origin server, or a failed DNS read, can still hide a host.
+  assert.equal(statusOf(R({ customHostnames: { count: 1, sampled: false, sslCa: {}, customCert: 0, minTls: {}, customOriginServer: 1 } }), 'O3'), 'Amber');
+  assert.equal(statusOf(R({ dns: 'NO_PERMISSION' }), 'O3'), 'Amber');
+  const direct = run(collection([zone({ analytics, dns: { counts: { direct: 1, tunnel: 600 }, directOrigins: ['www.example.com A 20.50.2.1'] } })]));
+  assert.ok(statusOf(direct, 'O3') !== undefined || statusOf(direct, 'O3b') !== undefined);
+});
+
+test('a cleared classical host stays a problem while a cut list leaves out traffic of its group', () => {
+  const mk = (groups, cut = false) => collection([zone({ originComplianceModes: ['pqh'], analytics: { originGroups: groups, originPqHosts: [], originClassicalHosts: ['www.example.com X25519 100 [direct]'], originHostsCut: cut } })]);
+  const opts = { originTests: [originTest('PASS')] };
+  for (const cut of [false, true]) assert.equal(statusOf(run(mk(['X25519:100', 'X25519MLKEM768:800'], cut), opts), 'O4'), 'Green');
+  // Sampled counts vary between queries, so a difference of one without a cut list decides nothing.
+  assert.equal(statusOf(run(mk(['X25519:101', 'X25519MLKEM768:800'], false), opts), 'O4'), 'Green');
+  const cut = run(mk(['X25519:400', 'X25519MLKEM768:800'], true), opts);
+  assert.equal(statusOf(cut, 'O4'), 'Red');
+  assert.equal(statusOf(cut, 'O3'), 'Amber');
+  assert.match(JSON.stringify(cut.findings), /example\.com \(host not listed\)/);
+  // A remainder that sampled counts alone could explain leaves O4 Amber, not Red.
+  const small = run(mk(['X25519:101', 'X25519MLKEM768:800'], true), opts);
+  assert.notEqual(statusOf(small, 'O4'), 'Red');
+  assert.notEqual(statusOf(small, 'O4'), 'Green');
+  assert.equal(statusOf(small, 'O3'), 'Amber');
+});
+
+test('traffic to _domainconnect gives no evidence for a wildcard or any origin', () => {
+  const dns = { proxiedWeb: 1, counts: { direct: 1, tunnel: 0 }, directOrigins: ['*.example.com A 20.9.9.9'] };
+  const get = (origin, pqh) => run(collection([zone({ dns, originComplianceModes: pqh ? ['pqh'] : [], analytics: { originGroups: ['UNK:100', 'X25519MLKEM768:800', ...(origin.group === 'NONE' ? ['NONE:5'] : ['X25519:5'])], originPqHosts: [], originClassicalHosts: origin.group === 'NONE' ? [] : [`_domainconnect.example.com X25519 5 [notInDns]`], originNoneHosts: origin.group === 'NONE' ? ['_domainconnect.example.com NONE 5 [notInDns]'] : [] } })]));
+  for (const origin of [{ group: 'X25519' }, { group: 'NONE' }]) for (const pqh of [false, true]) {
+    const R = get(origin, pqh);
+    assert.equal(statusOf(R, 'O3u'), 'Unverified', `${origin.group} pqh=${pqh}: the wildcard is still untested`);
+    if (pqh) assert.equal(statusOf(R, 'O4'), 'Amber', `${origin.group} with pqh is open, not Red`);
+    const all = JSON.stringify(R.findings);
+    assert.doesNotMatch(all, /_domainconnect/, 'no finding names the record');
+    assert.doesNotMatch(all, /host not listed/, 'no count is left over');
+  }
+});
+
+test('every report names what it does not cover, in its own language', () => {
+  for (const lang of ['en', 'de']) {
+    const R = run(collection(), { lang });
+    assert.equal(R.notCovered.length, 8);
+    assert.match(R.notCovered.join(' '), /Snippets, Cloud Connector/);
+    assert.deepEqual(validateReport(R, checksMd).errors, [], lang + ' errors');
+    assert.ok(renderMarkdown(R, { checksMd }).includes(lang === 'en' ? '### Not covered' : '### Nicht abgedeckt'));
+    assert.ok(renderHtml(R, { css, checksMd }).includes(lang === 'en' ? 'Not covered' : 'Nicht abgedeckt'));
+  }
+});

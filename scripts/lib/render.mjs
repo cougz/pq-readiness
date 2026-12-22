@@ -7,7 +7,7 @@ import { STATUS, RANK, AREA_OF, computeScore, reportScore } from './score.mjs';
 
 const EVIDENCE = ['Measured', 'Configured', 'Inferred', 'Not measured'];
 // Bump when the HTML or CSS changes, so the Worker re-renders reports it stored with an older renderer.
-export const RENDER_VERSION = '2026-12-22c';
+export const RENDER_VERSION = '2026-12-22d';
 
 export const L = {
   en: {
@@ -18,7 +18,7 @@ export const L = {
     legend: 'Legend', measured: (h) => `Measured in the last ${h} hours`, visitorPq: 'Share of TLS requests per zone that used X25519MLKEM768', requests: 'TLS requests',
     keyDates: 'Key dates', inPlace: 'What is already in place', plan: 'Action plan', week: 'This week', quarter: 'This quarter', programme: 'Programme',
     findings: 'Findings', all: 'All', allAreas: 'All areas', why: 'Why it matters', fix: 'Fix', owner: 'Owner', service: 'Partner service', sources: 'Sources', confirm: 'To confirm',
-    coverage: 'Coverage and limits', method: 'Method', appendix: 'Facts per zone', appendixLabel: 'Appendix', nextReview: 'Next review', findingsKpi: 'Red or Amber findings',
+    coverage: 'Coverage and limits', notCovered: 'Not covered', method: 'Method', appendix: 'Facts per zone', appendixLabel: 'Appendix', nextReview: 'Next review', findingsKpi: 'Red or Amber findings',
     overallPq: 'of visitor TLS requests used post-quantum key agreement', print: 'Print or save as PDF', findingsN: (n) => `${n} findings`,
     footer: 'The score shows where to start. It is not a certification. The assessment only read settings and changed nothing. Product facts link to public Cloudflare sources.',
     evidenceFor: (n, of) => (n === null ? 'Evidence not recorded' : `Evidence for ${n} of ${of} areas`), unverifiedNote: (min, max) => `An area without evidence counts half, or zero if a setting couldn't be read. With all results, the score is between ${min} and ${max}.`,
@@ -34,7 +34,7 @@ export const L = {
     legend: 'Legende', measured: (h) => `Gemessen in den letzten ${h} Stunden`, visitorPq: 'Anteil der TLS-Anfragen pro Zone mit X25519MLKEM768', requests: 'TLS-Anfragen',
     keyDates: 'Wichtige Termine', inPlace: 'Was bereits umgesetzt ist', plan: 'Maßnahmenplan', week: 'Diese Woche', quarter: 'Dieses Quartal', programme: 'Programm',
     findings: 'Befunde', all: 'Alle', allAreas: 'Alle Bereiche', why: 'Warum das wichtig ist', fix: 'Maßnahme', owner: 'Verantwortlich', service: 'Partner-Service', sources: 'Quellen', confirm: 'Zu bestätigen',
-    coverage: 'Abdeckung und Grenzen', method: 'Methode', appendix: 'Fakten pro Zone', appendixLabel: 'Anhang', nextReview: 'Nächste Prüfung', findingsKpi: 'Befunde in Rot oder Gelb',
+    coverage: 'Abdeckung und Grenzen', notCovered: 'Nicht abgedeckt', method: 'Methode', appendix: 'Fakten pro Zone', appendixLabel: 'Anhang', nextReview: 'Nächste Prüfung', findingsKpi: 'Befunde in Rot oder Gelb',
     overallPq: 'der TLS-Anfragen von Besuchern nutzten Post-Quanten-Schlüsselaustausch', print: 'Drucken oder als PDF speichern', findingsN: (n) => `${n} Befunde`,
     footer: 'Der Score zeigt, wo Sie anfangen sollten. Er ist keine Zertifizierung. Das Assessment hat nur Einstellungen gelesen und nichts geändert. Produktfakten verweisen auf öffentliche Cloudflare-Quellen.',
     evidenceFor: (n, of) => (n === null ? 'Belege nicht erfasst' : `Belege für ${n} von ${of} Bereichen`), unverifiedNote: (min, max) => `Ein Bereich ohne Belege zählt halb, oder null, wenn eine Einstellung nicht lesbar war. Mit allen Ergebnissen liegt der Score zwischen ${min} und ${max}.`,
@@ -101,7 +101,7 @@ export function validateReport(R, checksMd) {
   });
   // Writing rules that a machine can check.
   const texts = [['summary', R.summary], ...findings.flatMap((f) => ['finding', 'why', 'fix', 'confirm'].map((k) => [`${f.id}.${k}`, f[k]])), ...areas.flatMap((a) => [[`area ${a.id}`, a.why], [`area ${a.id}.stat`, a.stat]]),
-    ...(R.inPlace || []).map((t, i) => [`inPlace[${i}]`, t]), ...['week', 'quarter', 'programme'].flatMap((k) => (actions[k] || []).map((a, i) => [`${k}[${i}]`, a.text])), ...(R.coverage || []).map((t, i) => [`coverage[${i}]`, t])];
+    ...(R.inPlace || []).map((t, i) => [`inPlace[${i}]`, t]), ...['week', 'quarter', 'programme'].flatMap((k) => (actions[k] || []).map((a, i) => [`${k}[${i}]`, a.text])), ...(R.coverage || []).map((t, i) => [`coverage[${i}]`, t]), ...(R.notCovered || []).map((t, i) => [`notCovered[${i}]`, t])];
   for (const [w, t] of texts) {
     if (!str(t)) continue;
     const plain = t.replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '').replace(/[\w*-]+(\.[\w-]+)+/g, ''); // hostnames are data, not wording
@@ -398,6 +398,8 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       noInPlace: D.noInPlace,
       coverageTitle: T.coverage,
       coverage: R.coverage || [],
+      notCoveredTitle: T.notCovered,
+      notCovered: R.notCovered || [],
       methodTitle: T.method,
       method: Array.isArray(R.method) ? R.method : (R.method ? [R.method] : []),
       zonesCount: zones.length,
@@ -562,6 +564,7 @@ export function renderMarkdown(R, { checksMd } = {}) {
   }
 
   if ((R.coverage || []).length) add(`## ${T.coverage}`, R.coverage.map((t) => `- ${t}`).join('\n'));
+  if ((R.notCovered || []).length) add(`### ${T.notCovered}`, R.notCovered.map((t) => `- ${t}`).join('\n'));
   const method = Array.isArray(R.method) ? R.method : R.method ? [R.method] : [];
   if (method.length) add(`## ${T.method}`, method.join('\n\n'));
 

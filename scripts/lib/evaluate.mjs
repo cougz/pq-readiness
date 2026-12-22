@@ -362,12 +362,15 @@ export function evaluate(collection, opts = {}) {
   const direct = classTotal('direct'), otherZone = classTotal('otherZone'), privateIp = classTotal('privateIp');
   const tunnelRecs = classTotal('tunnel'), originless = classTotal('originless'), product = classTotal('cloudflareProduct');
   const directZones = dnsZones.filter((z) => cnt(z, 'direct') + cnt(z, 'otherZone') > 0);
-  const originHosts = zones.flatMap((z) => (z.analytics && !z.analytics.error) ? [
+  // A _domainconnect record is a DNS helper for a DNS provider, not a website origin. Traffic to it proves nothing either way.
+  const isDomainConnect = (h) => /^_domainconnect(\.|$)/i.test(hostOf(h));
+  const rawOriginHosts = zones.flatMap((z) => (z.analytics && !z.analytics.error) ? [
     ...arr(z.analytics.originNoneHosts), ...arr(z.analytics.originClassicalHosts), ...arr(z.analytics.originDraftHosts),
   ].map(parseHostLine).filter(Boolean).map((h) => ({ ...h, zone: z.name })) : []);
-  const pqOriginHosts = uniq(zones.flatMap((z) => arr(z.analytics && z.analytics.originPqHosts)));
+  const originHosts = rawOriginHosts.filter((h) => !isDomainConnect(h.host));
+  const pqOriginHosts = uniq(zones.flatMap((z) => arr(z.analytics && z.analytics.originPqHosts))).filter((h) => !isDomainConnect(h));
   const notPqHosts = new Set(originHosts.map((h) => h.zone + ' ' + hostOf(h.host)));
-  const pqHosts = zones.flatMap((z) => arr(z.analytics && z.analytics.originPqHosts).map((h) => ({ zone: z.name, host: h }))).filter((h) => !notPqHosts.has(h.zone + ' ' + hostOf(h.host)));
+  const pqHosts = zones.flatMap((z) => arr(z.analytics && z.analytics.originPqHosts).map((h) => ({ zone: z.name, host: h }))).filter((h) => !isDomainConnect(h.host) && !notPqHosts.has(h.zone + ' ' + hostOf(h.host)));
   const workerZones = dnsZones.filter((z) => cnt(z, 'originless') > 0 || (typeof z.workerRoutes === 'number' && z.workerRoutes > 0));
 
   // Origin tests. A test against a proxied hostname reaches the Cloudflare edge, so it says nothing about the origin.
@@ -405,7 +408,7 @@ export function evaluate(collection, opts = {}) {
   const wildcardHosts = new Map(zones.flatMap((z) => arr(z.analytics && z.analytics.wildcardHosts).map((x) => { const [h, w] = x.split(' '); return [z.name + ' ' + hostOf(h), w.toLowerCase()]; })));
   const belongsTo = (d, h) => { const n = hostOf(h); return n === d.name || (d.name.startsWith('*.') && covers(d.name, n) && wildcardHosts.get(d.zone + ' ' + n) === d.name); };
   // Without the mapping, a classical host still counts against the wildcard, but no measured host counts for it.
-  const mayBelongTo = (d, h) => { const n = hostOf(h); return belongsTo(d, n) || (d.name.startsWith('*.') && covers(d.name, n) && !wildcardHosts.has(d.zone + ' ' + n) && !directRecords.some((x) => x.name === n)); };
+  const mayBelongTo = (d, h) => { const n = hostOf(h); return !isDomainConnect(n) && (belongsTo(d, n) || (d.name.startsWith('*.') && covers(d.name, n) && !wildcardHosts.has(d.zone + ' ' + n) && !directRecords.some((x) => x.name === n))); };
   const testsOf = (d) => tests.filter((o) => o.addr === d.content && covers(d.name, o.sni) && (o.sni === d.name || !directRecords.some((x) => x.name === o.sni)) && (o.port === 443 || !portMatters(d.zone)));
   const otherTests = tests.filter((o) => !directRecords.some((d) => testsOf(d).includes(o)));
 
@@ -591,14 +594,35 @@ export function evaluate(collection, opts = {}) {
   // A named group proves a TLS connection to an origin, whatever the DNS record says. The zone totals also show groups
   // of hosts that the cut host list doesn't name.
   const isNamed = (g) => !['NONE', 'UNK', '(empty)', ''].includes(g) && !isPQ(g);
-  const listedGroup = (z, g) => originHosts.some((h) => h.zone === z.name && h.group === g);
-  const unlistedHost = (z, g, n) => ({ zone: z.name, host: `${z.name} (${t('host not listed', 'Host nicht gelistet')})`, group: g, n, cls: 'unlisted' });
+  // `weak` marks a small remainder that sampled counts alone could explain. It keeps O4 Amber instead of Red.
+  const unlistedHost = (z, g, n, weak = false) => ({ zone: z.name, host: `${z.name} (${t('host not listed', 'Host nicht gelistet')})`, group: g, n, cls: 'unlisted', weak });
   const measuredZones = zones.filter((z) => z.analytics && !z.analytics.error);
-  const unlistedGroups = measuredZones.flatMap((z) => parseGroups(z.analytics.originGroups).filter((x) => isNamed(x.g) && !listedGroup(z, x.g)).map((x) => unlistedHost(z, x.g, x.n)));
+  // The zone totals show more requests for a group than the listed hosts explain. A host that was cut from the list,
+  // or that a passed test cleared, still counts then.
+  const unlistedGroups = measuredZones.flatMap((z) => {
+    const totals = new Map();
+    for (const x of parseGroups(z.analytics.originGroups)) if (isNamed(x.g)) totals.set(x.g, (totals.get(x.g) || 0) + x.n);
+    const dc = (g) => sum(rawOriginHosts.filter((h) => h.zone === z.name && h.group === g && isDomainConnect(h.host)).map((h) => h.n));
+    return [...totals].flatMap(([g, all]) => {
+      const n = all - dc(g);
+      if (n <= 0) return [];
+      const listed = originHosts.filter((h) => h.zone === z.name && h.group === g);
+      if (listed.length) {
+        // Sampled counts differ slightly between queries. Only a cut list leaves hosts out that the totals can show.
+        const cutList = z.analytics.originGroupCut === true || (z.analytics.originGroupCut === undefined && z.analytics.originHostsCut === true);
+        if (!cutList) return [];
+        const rest = n - sum(listed.map((h) => h.n));
+        return rest > 0 ? [unlistedHost(z, g, rest, rest <= Math.max(1, n * 0.05))] : [];
+      }
+      return [unlistedHost(z, g, n)];
+    });
+  });
   const withGroup = [...originHosts.filter((h) => isNamed(h.group)), ...unlistedGroups];
   const classicalHosts = withGroup.filter((h) => !isDraftGroup(h.group));
   const draftHosts = withGroup.filter((h) => isDraftGroup(h.group));
-  const unlistedNone = measuredZones.filter((z) => z.analytics.originNoneOpen === true).map((z) => unlistedHost(z, 'NONE', 0));
+  // Hosts without TLS beyond the query limit matter only where a direct origin or another path could be among them.
+  // On a tunnel-only zone every request without TLS is expected to show NONE.
+  const unlistedNone = measuredZones.filter((z) => z.analytics.originNoneOpen === true && (cnt(z, 'direct') + cnt(z, 'otherZone') > 0 || !ok(z.dns) || hasOtherPath(z))).map((z) => unlistedHost(z, 'NONE', 0));
   const noneUnknown = [...originHosts.filter((h) => h.group === 'NONE' && h.cls === 'notInDns'), ...unlistedNone];
   const noneExpected = originHosts.filter((h) => h.group === 'NONE' && ['tunnel', 'cloudflareProduct', 'originless', 'privateIp'].includes(h.cls));
   const noneTotal = sum(zones.flatMap((z) => parseGroups(z.analytics && z.analytics.originGroups).filter((g) => g.g === 'NONE').map((g) => g.n)));
@@ -650,13 +674,13 @@ export function evaluate(collection, opts = {}) {
     // With pqh, a target without a hybrid group on TLS 1.3 fails. Red needs a target that is known to lack it.
     const failing = (z) => uniq([
       ...targets.filter((d) => d.zone === z.name && d.supports === 'no').map((d) => d.name),
-...[...noneDirect, ...classicalHosts].filter((h) => h.zone === z.name && !cleared(h)).map((h) => hostOf(h.host)),
+...[...noneDirect, ...classicalHosts].filter((h) => !h.weak && h.zone === z.name && !cleared(h)).map((h) => hostOf(h.host)),
       ...workerHosts(z, 'fail'),
       // A failed test with an SNI of the account belongs to that zone. Any other one can belong to each zone with unlisted targets.
       ...otherTests.filter((o) => o.result === 'FAIL' && !knownWorkerHosts.includes(o.addr) && (zoneOf(o.sni) ? zoneOf(o.sni) === z : hasOtherPath(z) || workerInfo.has(z))).map((o) => o.addr),
     ]);
     const failZones = pqh.filter((z) => failing(z).length);
-    const openZones = pqh.filter((z) => !failZones.includes(z) && (targets.some((d) => d.zone === z.name && d.supports === 'unknown') || (ok(z.dns) && unlisted(z) > 0) || openPathZones.includes(z) || (workerInfo.has(z) && workerInfo.get(z).scripts.length > 0 && loose.some((h) => h.state !== 'pass')) || [...draftHosts, ...noneUnknown].some((h) => h.zone === z.name && !cleared(h))));
+    const openZones = pqh.filter((z) => !failZones.includes(z) && (targets.some((d) => d.zone === z.name && d.supports === 'unknown') || (ok(z.dns) && unlisted(z) > 0) || openPathZones.includes(z) || (workerInfo.has(z) && workerInfo.get(z).scripts.length > 0 && loose.some((h) => h.state !== 'pass')) || [...draftHosts, ...noneUnknown].some((h) => h.zone === z.name && !cleared(h)) || [...classicalHosts, ...draftHosts].some((h) => h.weak && h.zone === z.name)));
     const clearZones = pqh.filter((z) => !failZones.includes(z) && !openZones.includes(z));
     if (failZones.length) add({ area: 3, id: 'O4', status: 'Red', finding: {
       evidence: 'Measured', zones: failZones.map((z) => z.name),
@@ -1244,6 +1268,18 @@ export function evaluate(collection, opts = {}) {
     };
   });
 
+  // What the check never looks at, in the same words in every report. Keep in step with checks.md and the README.
+  const notCovered = [
+    t('Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone.', 'Snippets, Cloud Connector und andere Cloudflare-Produkte, die Verkehr ohne die Origin-Einstellungen der Zone senden.'),
+    t('Origins, load balancer pools and other targets without measured traffic or a supplied origin test. The check never connects to an origin itself.', 'Origins, Load-Balancer-Pools und andere Ziele ohne gemessenen Verkehr oder gelieferten Origin-Test. Die Prüfung verbindet sich nie selbst mit einem Origin.'),
+    t('Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.', 'Interner Verkehr wie Service Bindings, Durable Objects, Queues und andere Worker-Bindings sowie Hosts außerhalb der letzten 7 Tage der Worker-Analyse.'),
+    t('The code and configuration of origins, Workers and client applications, and the private keys of certificates.', 'Code und Konfiguration von Origins, Workers und Client-Anwendungen sowie die privaten Schlüssel von Zertifikaten.'),
+    t('Services outside Cloudflare, such as identity providers and internal PKI. The questions for the customer are not part of this report. The result is not an audit or a certification.', 'Dienste außerhalb von Cloudflare wie Identity Provider und interne PKI. Die Fragen an den Kunden sind nicht Teil dieses Berichts. Das Ergebnis ist kein Audit und keine Zertifizierung.'),
+    t('Visitor connections to DNS-only hostnames. They don\'t pass through Cloudflare, so only their records are read.', 'Besucherverbindungen zu DNS-only-Hostnamen. Sie laufen nicht über Cloudflare, daher werden nur ihre Einträge gelesen.'),
+    t('Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.', 'Rand-Prüfungen proxierter Hostnamen außer den 8 meistgenutzten pro Zone. Der Radar-Test prüft nur diese, die Analysedaten umfassen jedoch den Verkehr.'),
+    t('Zones outside the selected scope and other accounts.', 'Zonen außerhalb des gewählten Umfangs und andere Accounts.'),
+  ];
+
   const report = {
     meta: {
       lang: L.de ? 'de' : 'en', customer, accountName: (collection.account && collection.account.name) || collection.accountId,
@@ -1258,6 +1294,7 @@ export function evaluate(collection, opts = {}) {
     actions: byTier,
     timeline,
     coverage,
+    notCovered,
     method,
     methodSources: radarTested.length ? ['S11'] : [],
     ...(Object.keys(scoring).length ? { scoring } : {}),

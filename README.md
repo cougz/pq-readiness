@@ -39,6 +39,21 @@ Each run writes four files into `reports/<assessment>/`, which git ignores.
 
 The rules are in [`references/checks.md`](references/checks.md) and the scoring is in [`references/report-template.md`](references/report-template.md).
 
+## What it does not cover
+
+Every report lists these limits under **Not covered**. The check doesn't look at:
+
+- Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone.
+- Origins, load balancer pools and other targets without measured traffic or a supplied origin test. The check never connects to an origin itself.
+- Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.
+- The code and configuration of origins, Workers and client applications, and private keys of certificates.
+- Services outside Cloudflare, such as identity providers and internal PKI. The questions for the customer in `references/checks.md` are not part of the report.
+- Visitor connections to DNS-only hostnames. They don't pass through Cloudflare, so only their records are read.
+- Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.
+- Zones outside the selected scope and other accounts.
+
+The result is a conversation aid, not an audit or a certification.
+
 ## Deploy the Worker
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cougz/pq-readiness)
