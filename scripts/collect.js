@@ -89,7 +89,7 @@ async () => {
   };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22b", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22c", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -205,7 +205,9 @@ async () => {
         const proxied = web.filter((d) => d.proxied);
         // A CNAME to another proxied record of the zone leads to the origin of that record.
         const byName = Object.fromEntries(proxied.map((d) => [d.name, d]));
-        const end = (d) => { let e = d; for (let i = 0; i < 8 && e.type === "CNAME"; i++) { const n = byName[String(e.content).toLowerCase().replace(/\.$/, "")]; if (!n || n === d) break; e = n; } return e; };
+        const has = new Set(recs.map((d) => d.name));
+        const lookup = (h) => { if (has.has(h)) return byName[h]; const l = h.split("."); for (let i = 1; i < l.length - 1; i++) { const w = "*." + l.slice(i).join("."); if (has.has(w)) return byName[w]; } return undefined; };
+        const end = (d) => { let e = d; for (let i = 0; i < 8 && e.type === "CNAME"; i++) { const n = lookup(String(e.content).toLowerCase().replace(/\.$/, "")); if (!n || n === e) break; e = n; } return e; };
         const classOf = (d) => {
           if (d.type === "CNAME" && /cfargotunnel\.com\.?$/i.test(d.content)) return "tunnel";
           if (d.type !== "CNAME" && ORIGINLESS.test(d.content)) return "originless";
@@ -221,6 +223,8 @@ async () => {
           total: recs.length, partial: !!dns.partial, proxiedWeb: proxied.length,
           counts: Object.fromEntries(Object.entries(byClass).map(([k, v]) => [k, v.length])),
           directOrigins: list("direct", 40), otherZone: list("otherZone", 20), privateIp: list("privateIp", 10),
+          // Names that lead to Cloudflare products. A test against one of them reaches Cloudflare, not an origin.
+          cloudflareNames: ["tunnel", "originless", "cloudflareProduct"].flatMap((c) => (byClass[c] || []).map((d) => d.name)).slice(0, 100),
           dnsOnlyWebCount: web.filter((d) => !d.proxied).length, dnsOnlyWeb: web.filter((d) => !d.proxied).map((d) => d.name + " -> " + d.content).slice(0, 20),
         };
         radarCandidates = [...new Set(proxied.filter((d) => !d.name.includes("*")).map((d) => d.name))];
@@ -363,22 +367,25 @@ async () => {
       const uniq = (xs) => [...new Set(xs)];
       W.active = uniq((wa.active || []).map((g) => g.dimensions.scriptName).filter((n) => n && n !== "__unknown__"));
       W.calls = uniq((wa.calls || []).map((g) => g.dimensions.scriptName + " " + String(g.dimensions.hostname).toLowerCase()));
-      W.cut = (wa.active || []).length >= 1000 || (wa.calls || []).length >= 1000 || W.active.length > 200 || W.calls.length > 150 || !!wDom.partial;
-      // Scripts on a custom domain first, because they decide a zone.
-      const bound = Array.isArray(W.domains) ? W.domains.map((d) => d.split(" ")[1]) : [];
-      W.calls.sort((a, b) => bound.includes(b.split(" ")[0]) - bound.includes(a.split(" ")[0]));
-      W.calls = W.calls.slice(0, 150);
-      // Scripts with calls are active anyway, so the list names only the others.
-      const calling = new Set(W.calls.map((c) => c.split(" ")[0]));
-      W.active = W.active.filter((n) => !calling.has(n)).slice(0, 200);
       const isPublic = (h) => /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z][a-z0-9-]+$/.test(h) && !/\.(internal|local|localhost|lan|home|corp|test|invalid)$/.test(h);
       const hosts = uniq(W.calls.map((c) => c.split(" ")[1]));
-      const testable = hosts.filter(isPublic).slice(0, 40);
       W.tests = Object.fromEntries(hosts.map((h) => [h, "untested"]));
-      await Promise.all(testable.map(async (h) => {
+      await Promise.all(hosts.filter(isPublic).slice(0, 60).map(async (h) => {
         const r = await get("/radar/post_quantum/tls/support", { host: h });
         W.tests[h] = r.ok ? (r.result.pq ? "pass" : "fail") : r.status === 400 ? "no answer" : fail(r);
       }));
+      // Failed and open hosts first, so a long list loses only hosts that passed.
+      const order = (c) => ({ fail: 0, pass: 2 })[W.tests[c.split(" ")[1]]] ?? 1;
+      W.calls.sort((a, b) => order(a) - order(b));
+      const dropped = W.calls.slice(150);
+      W.cut = (wa.active || []).length >= 1000 || (wa.calls || []).length >= 1000 || dropped.some((c) => order(c) < 2) || !!wDom.partial;
+      W.calls = W.calls.slice(0, 150);
+      // Scripts with calls are active anyway, so the list names only the others.
+      const calling = new Set(W.calls.map((c) => c.split(" ")[0]));
+      W.active = W.active.filter((n) => !calling.has(n));
+      if (W.active.length > 200) { W.active = W.active.slice(0, 200); W.cut = true; }
+      const kept = new Set(W.calls.map((c) => c.split(" ")[1]));
+      W.tests = Object.fromEntries(Object.entries(W.tests).filter(([h]) => kept.has(h)));
     } else W.active = W.calls = wq.ok ? "ERROR GraphQL" : fail(wq);
     acctOut.workers = W;
     acctOut.greTunnels = val(gre, (r) => (r.gre_tunnels || []).length);

@@ -4,7 +4,7 @@
 
 1. Give each area (1 to 7 from `checks.md`) one status from its checks. Red if a check is Red. Otherwise Unverified if a failed read could hide a Red, then Amber, then Unverified if something has no test yet, then Green. Info doesn't count. An area with only Info results has status Info. Areas 4 and 7 have only Info checks. Area 8 has no status unless the customer answered.
 2. Points per area: Green 10, Amber 5, Unverified 5, Red 0. An area that is Unverified because of a failed read, or Not checked in areas 1, 2, 3, 5 and 6, gets 0. With 5 points, hiding a Red behind a missing permission would raise the score. Both stay in the total. Info areas are left out.
-3. Readiness score = points earned / points possible × 100, rounded. Always print it with the areas that have evidence, for example "60 of 100, evidence for 4 of 5 areas", and with the range. `minScore` counts every area without evidence as Red, `maxScore` as the best result it can still have.
+3. Readiness score = points earned / points possible × 100, rounded. Always print it with the areas that have evidence, for example "60 of 100, evidence for 4 of 5 areas", and with the range. `minScore` counts every area without evidence as Red, `maxScore` as the best result it can still have. An Amber area whose open tests can still turn it Red or Green (O4) widens the range too.
 4. Overall label, the first rule that applies:
    - **Not ready**: Red in Area 1 (visitors) or Area 3 (origins) for most traffic. Without traffic data for that zone, assume most traffic.
    - **Not fully verified**: a failed read in Area 1 or 3 could hide a Red, or nothing is scored.

@@ -7,7 +7,7 @@ import { STATUS, RANK, AREA_OF, computeScore, reportScore } from './score.mjs';
 
 const EVIDENCE = ['Measured', 'Configured', 'Inferred', 'Not measured'];
 // Bump when the HTML or CSS changes, so the Worker re-renders reports it stored with an older renderer.
-export const RENDER_VERSION = '2026-12-22b';
+export const RENDER_VERSION = '2026-12-22c';
 
 export const L = {
   en: {

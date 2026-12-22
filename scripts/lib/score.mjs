@@ -20,10 +20,12 @@ export function areaResult(checks) {
   const has = (s) => checks.some((c) => c.status === s);
   const open = checks.filter((c) => c.status === 'Unverified');
   const known = ['Red', 'Amber', 'Green'].find(has);
-  const rest = open.length ? { openChecks: open.length } : {};
+  // An Amber check can also wait for a result. `open` keeps the area from counting as complete, `worst` and `best` set the range.
+  const waiting = checks.filter((c) => c.status === 'Amber' && c.open), ambers = checks.filter((c) => c.status === 'Amber');
+  const rest = open.length + waiting.length ? { openChecks: open.length + waiting.length } : {};
   if (known === 'Red') return { status: 'Red', ...rest };
   if (open.some((c) => c.worst === 'Red')) return { status: 'Unverified', points: 0, maxPoints: known ? POINTS[known] : 10, ...rest };
-  if (known === 'Amber') return { status: 'Amber', ...rest };
+  if (known === 'Amber') return { status: 'Amber', ...rest, ...(ambers.some((c) => c.worst === 'Red') ? { minPoints: 0 } : {}), ...(ambers.every((c) => c.best === 'Green') ? { maxPoints: 10 } : {}) };
   if (open.length) return { status: 'Unverified', points: 5, maxPoints: 10, ...rest };
   return { status: known || (checks.length ? 'Info' : 'Not checked') };
 }
@@ -48,7 +50,7 @@ export function computeScore(areas, scoring = {}) {
   else label = greens.length * 2 >= scored.length ? 'Mostly ready' : 'Partly ready';
   return {
     score, label,
-    minScore: total((a) => (isUnverified(a) ? 0 : areaPoints(a))), maxScore: total((a) => (isUnverified(a) ? a.maxPoints ?? 10 : areaPoints(a))),
+    minScore: total((a) => (isUnverified(a) ? 0 : a.minPoints ?? areaPoints(a))), maxScore: total((a) => (isUnverified(a) ? a.maxPoints ?? 10 : a.maxPoints ?? areaPoints(a))),
     scoredCount: scored.length, verifiedCount: scored.length - open.length, unverifiedCount: open.length,
     infoCount: list.filter((a) => a.status === 'Info').length,
     needsTrafficFlag: redInPath && typeof scoring.redCoversMostTraffic !== 'boolean',

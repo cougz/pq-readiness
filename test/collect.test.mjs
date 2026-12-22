@@ -147,3 +147,18 @@ test('F19: Sign out ends only the session of the tool', () => {
   assert.doesNotMatch(ui, /cdn-cgi\/access\/logout/);
   assert.match(ui, /\$\('#signout'\)\.onclick=async\(\)=>\{await api\('\/api\/logout',\{method:'POST'/);
 });
+
+test('a host outside the zones that is dropped from a long list always passed', async () => {
+  const calls = [...Array(200)].map((_, i) => ({ dimensions: { scriptName: 'app', hostname: `h${i}.partner.example` } }));
+  const get = async (bad) => (await collect({ '/radar/post_quantum/tls/support': ({ host }) => ({ result: { kexName: 'x', pq: host !== bad, bugs: {} } }), workers: { active: [], calls } })).c.accountLevel.workers;
+  const W = await get('h55.partner.example');
+  assert.deepEqual([W.calls[0], W.tests['h55.partner.example'], W.calls.length], ['app h55.partner.example', 'fail', 150]);
+  assert.equal(W.cut, false, '60 tested hosts and 140 open ones, the 50 dropped ones passed');
+  const many = [...Array(300)].map((_, i) => ({ dimensions: { scriptName: 'app', hostname: `h${i}.partner.example` } }));
+  assert.equal((await collect({ workers: { active: [], calls: many } })).c.accountLevel.workers.cut, true);
+});
+
+test('a CNAME that a wildcard answers leads to the record of the wildcard', async () => {
+  const { c } = await collect({ [P + '/dns_records']: [{ name: 'www.example.com', type: 'CNAME', content: 'foo.example.com', proxied: true }, { name: '*.example.com', type: 'CNAME', content: 'x.cfargotunnel.com', proxied: true }] });
+  assert.deepEqual([c.zones[0].dns.directOrigins, c.zones[0].dns.counts, c.zones[0].dns.cloudflareNames], [[], { tunnel: 2 }, ['www.example.com', '*.example.com']]);
+});

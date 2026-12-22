@@ -18,7 +18,7 @@ export const zone = (over = {}) => merge({
   customCerts: [], keyless: [], aop: { zoneEnabled: false, zoneCerts: [], hostnameCerts: [] }, customOriginTrustStore: [],
   clientMtlsCerts: { count: 0, sampled: false, signatures: {}, keys: {}, cas: {} }, customHostnames: 'NOT_ENTITLED',
   hostnameTlsOverrides: { minTls: [], ciphers: [] },
-  dns: { total: 3, partial: false, proxiedWeb: 1, counts: { direct: 1 }, directOrigins: ['www.example.com A 20.50.2.1'], otherZone: [], privateIp: [], dnsOnlyWebCount: 0, dnsOnlyWeb: [] },
+  dns: { total: 3, partial: false, proxiedWeb: 1, counts: { direct: 1 }, directOrigins: ['www.example.com A 20.50.2.1'], otherZone: [], privateIp: [], cloudflareNames: [], dnsOnlyWebCount: 0, dnsOnlyWeb: [] },
   rules: { http_config_settings: 'none', http_request_origin: 'none', http_request_firewall_custom: 'none', http_request_late_transform: 'none', http_request_transform: 'none' },
   pageRuleTlsOverrides: [], loadBalancers: [], spectrum: [], workerRoutes: 0, workerScripts: [],
   logpush: [{ name: 'siem', dataset: 'http_requests', enabled: true, tlsFields: ['ClientTLSKeyExchangeGroup', 'OriginTLSKeyExchangeGroup'], fieldsKnown: true }],

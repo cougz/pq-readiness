@@ -40,31 +40,38 @@ export function splitIpsecProofs(text) {
   return unquote(text).split(/^(?=tunnel=)/m).map((x) => /^tunnel=([^\r\n]+)\r?\n?([\s\S]*)$/.exec(x)).filter(Boolean).map((m) => ({ name: name(m[1]), text: m[2] }));
 }
 
-const NEGATED = /\b(not|no|never|none|last|yet|could|cannot|failed|disabled|off|unsupported|n\/a)\b|\b0\s+established|n't\b/i;
-const NOT_UP = /\b(down|inactive|connecting|not[ _-]?ready|half[ _-]?open|deleting|failed)\b/i;
-const CONFIG = /\b(configur\w*|propos\w*|offer\w*|support\w*|available|policy|policies|capab\w*|transform[ -]set|allowed)\b/i;
-const KEM = /ml[-_ ]?kem[-_ ]?(768|1024)|\b(?:AKE|KE|ADDKE|ADD[-_ ]?KE)[-_ ]?\d\W{1,3}(36|37)\b/i; // 36 and 37 are the IKE numbers of ML-KEM-768 and ML-KEM-1024
+// Only formats that are known to describe a running tunnel count. Everything else gives UNKNOWN, because free text
+// has too many ways to say that something isn't there.
+const UP = [
+  /: #\d+, ESTABLISHED, IKEv2\b/, // strongSwan, swanctl --list-sas
+  /\[\d+\]: ESTABLISHED \d+ \w+ ago, \S+\[.*\]\.\.\.\S+\[.*\]\s*$/, // strongSwan, ipsec statusall
+  /^\s*\d+\s.*\sREADY\s*$/, // Cisco, show crypto ikev2 sa detailed
+  /^\s*status: established(?: \d+-\d+s ago(?: = \d+ms)?)?\s*$/i, // Fortinet, diagnose vpn ike gateway list
+  /^\s*(?:[\w-]+ ){0,3}(?:status|state)\s*[:=]\s*(?:established|up|up-active|ready)\s*$/i,
+];
+const STATE = /\bestablished\b(?!\s+\d+\/\d+)|\bready\b|\bup-active\b|\bstat(?:us|e)\s*[:=]?\s*up\b/i; // "established 1/1" is a counter
+// Real output also says "NAT-T is not detected" or "Fragmentation not configured", so a plain "not" decides nothing here.
+const NOT_UP = /\b(down|inactive|connecting|half[ _-]?open|delet\w*|expir\w*|dead|stale|reject\w*|fallback|ignored|false)\b/i;
+const CONFIG = /\b(propos\w*|offer\w*|policy|policies|capab\w*|transform[ -]set|supported|allowed)\b|\bconfigur\w*[^:]*:\s*$/i;
+const ALG = String.raw`(?:AES|CHACHA20|3DES|CAMELLIA|HMAC|PRF|SHA|AEAD|ECP|MODP|CURVE|X25519|X448|KE\d|ML)[A-Z0-9_-]*`;
+const SUITE = new RegExp(`^\\s*${ALG}(?:[/ ]${ALG})*\\s*$`, 'i');
+const LABELLED = /^\s*(?:additional (?:ke|key exchange)|addke|ake)\s*\d?\s*[:=]\s*(?:ml[-_ ]?kem[-_ ]?(768|1024)|(36|37))\s*$/i; // 36 and 37 are the IKE numbers of ML-KEM-768 and ML-KEM-1024
+const KE_TOKEN = /(?:^|[/ ])\s*KE\d_ML_?KEM_?(768|1024)(?=$|[/ \r])/i;
+const KEM_WORD = /ml[-_ ]?kem|kyber|\b(?:addke|ake)\s*\d?\s*[:=]/i;
 
 // Only the negotiated key exchange of one established SA is proof. A configured proposal shows what the device could do.
 // `others` are the names of the other tunnels. Output that mentions one of them can't be assigned.
 export function parseIpsecProof({ name: tunnel, text }, others = []) {
   const lines = String(text || '').split(/\r?\n/).filter((l) => l.trim());
-  // Counters such as "created 1/1 established 1/1" say nothing about the current state.
-  const isUp = (l) => /\bestablished\b(?!\s+\d+\/\d+)|\bREADY\b|\bUP-ACTIVE\b|\bstatus:?\s+up\b/i.test(l);
-  const ups = lines.filter(isUp);
-  const up = ups.length === 1 && !NEGATED.test(ups[0]) && !lines.some((l) => NOT_UP.test(l));
-  let section = false, group = null, unclear = false;
-  for (const l of lines) {
-    if (isUp(l)) section = false;
-    else if (/:\s*$/.test(l)) section = CONFIG.test(l);
-    const kem = KEM.exec(l);
-    if (!kem) continue;
-    if (section || CONFIG.test(l) || NEGATED.test(l)) unclear = true;
-    else group = group || 'ML-KEM-' + (kem[1] || (kem[2] === '37' ? '1024' : '768'));
-  }
+  const states = lines.filter((l) => STATE.test(l));
+  const up = states.length === 1 && UP.some((re) => re.test(states[0])) && !lines.some((l) => NOT_UP.test(l));
+  const suites = lines.filter((l) => SUITE.test(l));
+  const kems = lines.map((l) => (SUITE.test(l) ? KE_TOKEN : LABELLED).exec(l)).filter(Boolean).map((m) => (m[1] === '1024' || m[2] === '37' ? '1024' : '768'));
+  const unclear = suites.length > 1 || kems.length > 1 || lines.some((l) => CONFIG.test(l)) || lines.filter((l) => KEM_WORD.test(l)).length !== kems.length;
   const word = (n) => new RegExp('(^|[^\\w.-])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\w.-])', 'i');
   const mixed = others.some((n) => n && n.toLowerCase() !== name(tunnel).toLowerCase() && lines.some((l) => word(n).test(l)));
-  const classical = lines.some((l) => !CONFIG.test(l) && /\b(ECP|MODP|CURVE_?25519|DH[ -]?(Grp|Group)|Grp)[_: -]*\d*/i.test(l));
+  const classical = suites.length > 0 || lines.some((l) => /\bDH[ -]?(Grp|Group)\s*[:=]?\s*\d+/i.test(l));
+  const group = kems.length === 1 ? 'ML-KEM-' + kems[0] : null;
   return { tunnel: name(tunnel), group, result: !up || unclear || mixed ? 'UNKNOWN' : group ? 'PASS' : classical ? 'FAIL' : 'UNKNOWN' };
 }
 
@@ -82,7 +89,9 @@ export function readEvidence({ originTests, originTestsComplete, ipsecProofs } =
 export function mergeEvidence(a, b) {
   const x = readEvidence(a || {}), y = readEvidence(b || {});
   const join = (p, q) => [...p, ...q.filter((n) => !p.some((o) => o.text === n.text && (o.name === n.name || /^Origin PQ test\b/m.test(n.text))))];
-  return { originTests: join(x.originTests, y.originTests), originTestsComplete: x.originTestsComplete || y.originTestsComplete, ipsecProofs: join(x.ipsecProofs, y.ipsecProofs) };
+  // The device output has no date, so a new clear result for a tunnel replaces the stored one.
+  const renewed = new Set(y.ipsecProofs.filter((q) => parseIpsecProof(q).result !== 'UNKNOWN').map((q) => name(q.name).toLowerCase()));
+  return { originTests: join(x.originTests, y.originTests), originTestsComplete: x.originTestsComplete || y.originTestsComplete, ipsecProofs: join(x.ipsecProofs.filter((q) => !renewed.has(name(q.name).toLowerCase())), y.ipsecProofs) };
 }
 
 // The latest result per target, port and SNI wins, so a test repeated after an upgrade replaces the first one.
