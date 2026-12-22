@@ -131,6 +131,7 @@ test('F12: hosts with a real origin come first when the list is cut', async () =
   assert.equal(hosts.length, 25);
   assert.equal(hosts[0], 'www.example.com NONE 970 [direct]');
   assert.equal(c.zones[0].analytics.originHostsCut, false);
+  assert.equal(c.zones[0].analytics.originGroupCut, false);
 });
 
 test('a CNAME and a wildcard lead to the record that decides the origin', async () => {
@@ -172,6 +173,26 @@ test('proxied underscore names, Page Rule origins and empty analytics are not lo
   assert.equal(c.zones[0].dns.dnsOnlyWebCount, 0);
   assert.deepEqual(c.zones[0].pageRuleOrigins, ['www.example.com/*']);
   assert.equal(c.accountLevel.workers.calls, 'ERROR GraphQL');
+});
+
+test('a cut list of classical hosts is flagged even when they point to Cloudflare', async () => {
+  const names = [...Array(25)].map((_, i) => `t${i}.example.com`);
+  const { c } = await collect({ [P + '/dns_records']: names.map((name) => ({ name, type: 'CNAME', content: 'x.cfargotunnel.com', proxied: true })),
+    originHosts: names.map((h, i) => group(100 - i, { clientRequestHTTPHost: h, originTlsKeyExchangeGroup: 'X25519' })), origin: [group(2000, { originTlsKeyExchangeGroup: 'X25519' })] });
+  assert.equal(c.zones[0].analytics.originClassicalHosts.length, 20);
+  assert.equal(c.zones[0].analytics.originGroupCut, true);
+});
+
+test('traffic to _domainconnect probes no wildcard origin', async () => {
+  const { c } = await collect({
+    [P + '/dns_records']: [{ name: '*.example.com', type: 'A', content: '20.9.9.9', proxied: true }, { name: '_domainconnect.example.com', type: 'CNAME', content: '_domainconnect.gd.domaincontrol.com', proxied: true }],
+    originHosts: [group(5, { clientRequestHTTPHost: '_domainconnect.example.com', originTlsKeyExchangeGroup: 'X25519MLKEM768' })],
+    origin: [group(5, { originTlsKeyExchangeGroup: 'X25519MLKEM768' })],
+  });
+  assert.deepEqual(c.zones[0].analytics.wildcardHosts, []);
+  const R = run(c);
+  assert.notEqual(statusOf(R, 'O3u'), undefined, 'the wildcard origin is still untested');
+  assert.notEqual(R.facts.label, 'Ready');
 });
 
 test('hosts without TLS beyond the query limit are flagged', async () => {

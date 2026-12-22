@@ -598,8 +598,17 @@ export function evaluate(collection, opts = {}) {
   const unlistedGroups = measuredZones.flatMap((z) => {
     const totals = new Map();
     for (const x of parseGroups(z.analytics.originGroups)) if (isNamed(x.g)) totals.set(x.g, (totals.get(x.g) || 0) + x.n);
-    const listed = (g) => sum(originHosts.filter((h) => h.zone === z.name && h.group === g).map((h) => h.n));
-    return [...totals].filter(([g, n]) => n > listed(g)).map(([g, n]) => unlistedHost(z, g, n - listed(g)));
+    return [...totals].flatMap(([g, n]) => {
+      const listed = originHosts.filter((h) => h.zone === z.name && h.group === g);
+      if (listed.length) {
+        // Sampled counts differ slightly between queries. Only a cut list leaves hosts out that the totals can show.
+        const cutList = z.analytics.originGroupCut === true || (z.analytics.originGroupCut === undefined && z.analytics.originHostsCut === true);
+        if (!cutList) return [];
+        const rest = n - sum(listed.map((h) => h.n));
+        return rest > 0 ? [unlistedHost(z, g, rest)] : [];
+      }
+      return [unlistedHost(z, g, n)];
+    });
   });
   const withGroup = [...originHosts.filter((h) => isNamed(h.group)), ...unlistedGroups];
   const classicalHosts = withGroup.filter((h) => !isDraftGroup(h.group));
@@ -1255,10 +1264,12 @@ export function evaluate(collection, opts = {}) {
   // What the check never looks at, in the same words in every report. Keep in step with checks.md and the README.
   const notCovered = [
     t('Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone.', 'Snippets, Cloud Connector und andere Cloudflare-Produkte, die Verkehr ohne die Origin-Einstellungen der Zone senden.'),
-    t('Origins, load balancer pools and other targets without a supplied origin test. The check never connects to an origin itself.', 'Origins, Load-Balancer-Pools und andere Ziele ohne gelieferten Origin-Test. Die Prüfung verbindet sich nie selbst mit einem Origin.'),
+    t('Origins, load balancer pools and other targets without measured traffic or a supplied origin test. The check never connects to an origin itself.', 'Origins, Load-Balancer-Pools und andere Ziele ohne gemessenen Verkehr oder gelieferten Origin-Test. Die Prüfung verbindet sich nie selbst mit einem Origin.'),
     t('Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.', 'Interner Verkehr wie Service Bindings, Durable Objects, Queues und andere Worker-Bindings sowie Hosts außerhalb der letzten 7 Tage der Worker-Analyse.'),
     t('The code and configuration of origins, Workers and client applications, and the private keys of certificates.', 'Code und Konfiguration von Origins, Workers und Client-Anwendungen sowie die privaten Schlüssel von Zertifikaten.'),
-    t('Services outside Cloudflare, such as identity providers and internal PKI, unless the customer answers the questions in Area 8. The result is not an audit or a certification.', 'Dienste außerhalb von Cloudflare wie Identity Provider und interne PKI, sofern der Kunde die Fragen in Bereich 8 nicht beantwortet. Das Ergebnis ist kein Audit und keine Zertifizierung.'),
+    t('Services outside Cloudflare, such as identity providers and internal PKI. The questions for the customer are not part of this report. The result is not an audit or a certification.', 'Dienste außerhalb von Cloudflare wie Identity Provider und interne PKI. Die Fragen an den Kunden sind nicht Teil dieses Berichts. Das Ergebnis ist kein Audit und keine Zertifizierung.'),
+    t('Visitor connections to DNS-only hostnames. They don\'t pass through Cloudflare, so only their records are read.', 'Besucherverbindungen zu DNS-only-Hostnamen. Sie laufen nicht über Cloudflare, daher werden nur ihre Einträge gelesen.'),
+    t('Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.', 'Rand-Prüfungen proxierter Hostnamen außer den 8 meistgenutzten pro Zone. Der Radar-Test prüft nur diese, die Analysedaten umfassen jedoch den Verkehr.'),
     t('Zones outside the selected scope and other accounts.', 'Zonen außerhalb des gewählten Umfangs und andere Accounts.'),
   ];
 

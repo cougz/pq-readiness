@@ -441,15 +441,17 @@
  ],
  "notCovered": [
   "Snippets, Cloud Connector and other Cloudflare products that send traffic without the origin settings of the zone.",
-  "Origins, load balancer pools and other targets without a supplied origin test. The check never connects to an origin itself.",
+  "Origins, load balancer pools and other targets without measured traffic or a supplied origin test. The check never connects to an origin itself.",
   "Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.",
   "The code and configuration of origins, Workers and client applications, and the private keys of certificates.",
-  "Services outside Cloudflare, such as identity providers and internal PKI, unless the customer answers the questions in Area 8. The result is not an audit or a certification.",
+  "Services outside Cloudflare, such as identity providers and internal PKI. The questions for the customer are not part of this report. The result is not an audit or a certification.",
+  "Visitor connections to DNS-only hostnames. They don't pass through Cloudflare, so only their records are read.",
+  "Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.",
   "Zones outside the selected scope and other accounts."
  ],
  "method": [
   "A partner engineer ran the collector through the Cloudflare API MCP server.",
-  "The collector `scripts/collect.js`, version 2026-12-22e, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.",
+  "The collector `scripts/collect.js`, version 2026-12-22f, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.",
   "Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 12 busiest proxied hostnames."
  ],
  "methodSources": [

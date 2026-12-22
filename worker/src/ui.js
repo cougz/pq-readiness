@@ -124,7 +124,7 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
   <div id="progMsg"></div>
 </section>
 <section class="sec" id="reports"><div class="sh"><span class="sn">04</span><div><h2>My reports</h2><p class="sub">Only you can see these. They are deleted after 30 days.</p></div></div><div id="reportList"><p class="sub">Loading…</p></div></section>
-<footer class="foot">The assessment uses only read access and public sources. It is not a certification, and product dates are Cloudflare's current targets. The report lists what it does not cover, including Snippets, Cloud Connector and origins without a test.</footer>
+<footer class="foot">The assessment uses only read access and public sources. It is not a certification, and product dates are Cloudflare's current targets. The report lists what it does not cover, including Snippets, Cloud Connector, DNS-only hostnames and untested origin paths.</footer>
 </div>
 <script>
 const $=s=>document.querySelector(s);

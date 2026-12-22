@@ -702,12 +702,13 @@ test('a zone without direct or other-zone records does not flag cut NONE hosts',
   assert.ok(statusOf(direct, 'O3') !== undefined || statusOf(direct, 'O3b') !== undefined);
 });
 
-test('a cleared classical host stays a problem while the zone totals show more traffic', () => {
-  const mk = (groups) => collection([zone({ originComplianceModes: ['pqh'], analytics: { originGroups: groups, originPqHosts: [], originClassicalHosts: ['www.example.com X25519 100 [direct]'] } })]);
+test('a cleared classical host stays a problem while a cut list leaves out traffic of its group', () => {
+  const mk = (groups, cut = false) => collection([zone({ originComplianceModes: ['pqh'], analytics: { originGroups: groups, originPqHosts: [], originClassicalHosts: ['www.example.com X25519 100 [direct]'], originHostsCut: cut } })]);
   const opts = { originTests: [originTest('PASS')] };
-  const ok = run(mk(['X25519:100', 'X25519MLKEM768:800']), opts);
-  assert.equal(statusOf(ok, 'O4'), 'Green');
-  const cut = run(mk(['X25519:400', 'X25519MLKEM768:800']), opts);
+  for (const cut of [false, true]) assert.equal(statusOf(run(mk(['X25519:100', 'X25519MLKEM768:800'], cut), opts), 'O4'), 'Green');
+  // Sampled counts vary between queries, so a difference of one without a cut list decides nothing.
+  assert.equal(statusOf(run(mk(['X25519:101', 'X25519MLKEM768:800'], false), opts), 'O4'), 'Green');
+  const cut = run(mk(['X25519:400', 'X25519MLKEM768:800'], true), opts);
   assert.equal(statusOf(cut, 'O4'), 'Red');
   assert.equal(statusOf(cut, 'O3'), 'Amber');
   assert.match(JSON.stringify(cut.findings), /example\.com \(host not listed\)/);
@@ -716,7 +717,7 @@ test('a cleared classical host stays a problem while the zone totals show more t
 test('every report names what it does not cover, in its own language', () => {
   for (const lang of ['en', 'de']) {
     const R = run(collection(), { lang });
-    assert.equal(R.notCovered.length, 6);
+    assert.equal(R.notCovered.length, 8);
     assert.match(R.notCovered.join(' '), /Snippets, Cloud Connector/);
     assert.deepEqual(validateReport(R, checksMd).errors, [], lang + ' errors');
     assert.ok(renderMarkdown(R, { checksMd }).includes(lang === 'en' ? '### Not covered' : '### Nicht abgedeckt'));

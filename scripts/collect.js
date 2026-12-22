@@ -90,7 +90,7 @@ async () => {
   };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22e", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22f", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -197,7 +197,7 @@ async () => {
       // DNS: classify every proxied web record by origin type
       const hostClass = {};
       // DNS uses the most specific record, so a hostname without its own record belongs to the closest wildcard.
-      const recordOf = (h) => { h = String(h).toLowerCase().replace(/:\d+$/, ""); if (hostClass[h]) return h; const l = h.split("."); for (let i = 1; i < l.length - 1; i++) { const w = "*." + l.slice(i).join("."); if (hostClass[w]) return w; } return null; };
+      const recordOf = (h) => { h = String(h).toLowerCase().replace(/:\d+$/, ""); if (DOMAINCONNECT.test(h)) return null; if (hostClass[h]) return h; const l = h.split("."); for (let i = 1; i < l.length - 1; i++) { const w = "*." + l.slice(i).join("."); if (hostClass[w]) return w; } return null; };
       let radarCandidates = [];
       const dns = await pageAll(P + "/dns_records", { per_page: 500 }, 40);
       if (dns.ok) {
@@ -280,9 +280,9 @@ async () => {
         const oh = (d.originHosts || []).map((h) => ({ host: h.dimensions.clientRequestHTTPHost, g: h.dimensions.originTlsKeyExchangeGroup || "(empty)", n: h.count, cls: hostClass[recordOf(h.dimensions.clientRequestHTTPHost)] || "notInDns" }));
         const notPq = new Set(oh.filter((h) => !isPQ(h.g)).map((h) => h.host));
         const pqHosts = [...new Set(oh.filter((h) => isPQ(h.g) && !notPq.has(h.host)).map((h) => h.host))];
-        let hostsCut = oh.length >= 500;
+        let hostsCut = oh.length >= 500, groupCut = oh.length >= 500;
         const matters = (h) => ["direct", "otherZone", "notInDns"].includes(h.cls);
-        const cut = (list, n) => { list = [...list.filter(matters), ...list.filter((h) => !matters(h))]; if (list.slice(n).some(matters)) hostsCut = true; return list.slice(0, n).map(fmt); };
+        const cut = (list, n, countAll = false) => { list = [...list.filter(matters), ...list.filter((h) => !matters(h))]; const dropped = list.slice(n); if (dropped.some(matters)) hostsCut = true; if (countAll && dropped.length) groupCut = true; return list.slice(0, n).map(fmt); };
         const fmt = (h) => h.host + " " + h.g + " " + h.n + " [" + h.cls + "]";
         Z.analytics = {
           hours: HOURS, visitorTlsRequests: totalTls,
@@ -292,8 +292,8 @@ async () => {
           visitorGroups: cl.slice(0, 8).map((x) => x.g + "/" + x.p + ":" + x.n),
           originGroups: (d.origin || []).map((g) => (g.dimensions.originTlsKeyExchangeGroup || "(empty)") + ":" + g.count),
           originPqHosts: pqHosts.slice(0, 40),
-          originClassicalHosts: cut(oh.filter((h) => isClassical(h.g)), 20),
-          originDraftHosts: cut(oh.filter((h) => isDraft(h.g)), 10),
+          originClassicalHosts: cut(oh.filter((h) => isClassical(h.g)), 20, true),
+          originDraftHosts: cut(oh.filter((h) => isDraft(h.g)), 10, true),
           originNoneHosts: cut(oh.filter((h) => h.g === "NONE"), 25),
           legacyTlsHosts: (d.legacyHosts || []).slice(0, 8).map((h) => h.dimensions.clientRequestHTTPHost + " " + h.dimensions.clientSslProtocol + " " + h.count),
         };
@@ -302,6 +302,7 @@ async () => {
         // More hosts without TLS than the query returns. Which record they belong to is unknown.
         const noneSum = (xs, g) => xs.filter(g).reduce((a, x) => a + (x.count ?? x.n), 0);
         Z.analytics.originNoneOpen = oh.length >= 500 && noneSum(d.origin || [], (x) => x.dimensions.originTlsKeyExchangeGroup === "NONE") > noneSum(oh, (x) => x.g === "NONE");
+        Z.analytics.originGroupCut = groupCut;
         Z.analytics.originHostsCut = hostsCut || pqHosts.length > 40;
         if (sum((x) => /TLSv1(\.[012])?$/.test(x.p) || isDraft(x.g))) {
           const ask = async (bots) => {
