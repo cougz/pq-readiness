@@ -47,7 +47,7 @@ const UP = [
   /\[\d+\]: ESTABLISHED \d+ \w+ ago, \S+\[.*\]\.\.\.\S+\[.*\]\s*$/, // strongSwan, ipsec statusall
   /^\s*\d+\s.*\sREADY\s*$/, // Cisco, show crypto ikev2 sa detailed
   /^\s*status: established(?: \d+-\d+s ago(?: = \d+ms)?)?\s*$/i, // Fortinet, diagnose vpn ike gateway list
-  /^\s*(?:[\w-]+ ){0,3}(?:status|state)\s*[:=]\s*(?:established|up|up-active|ready)\s*$/i,
+  /^\s*(?:(?:ikev2|ike|sa|vpn|tunnel|gateway) ){0,3}(?:status|state)\s*[:=]\s*(?:established|up|up-active|ready)\s*$/i,
 ];
 const STATE = /\bestablished\b(?!\s+\d+\/\d+)|\bready\b|\bup-active\b|\bstat(?:us|e)\s*[:=]?\s*up\b/i; // "established 1/1" is a counter
 // Real output also says "NAT-T is not detected" or "Fragmentation not configured", so a plain "not" decides nothing here.
@@ -57,12 +57,14 @@ const ALG = String.raw`(?:AES|CHACHA20|3DES|CAMELLIA|HMAC|PRF|SHA|AEAD|ECP|MODP|
 const SUITE = new RegExp(`^\\s*${ALG}(?:[/ ]${ALG})*\\s*$`, 'i');
 const LABELLED = /^\s*(?:additional (?:ke|key exchange)|addke|ake)\s*\d?\s*[:=]\s*(?:ml[-_ ]?kem[-_ ]?(768|1024)|(36|37))\s*$/i; // 36 and 37 are the IKE numbers of ML-KEM-768 and ML-KEM-1024
 const KE_TOKEN = /(?:^|[/ ])\s*KE\d_ML_?KEM_?(768|1024)(?=$|[/ \r])/i;
-const KEM_WORD = /ml[-_ ]?kem|kyber|\b(?:addke|ake)\s*\d?\s*[:=]/i;
+const KEM_WORD = /ml[-_ ]?kem|kyber|\b(?:addke|ake)\s*\d?\b|\badditional (?:ke|key exchange)\b/i;
+// Lines of real output that say nothing about the key exchange, the timers of strongSwan and the cipher of Fortinet.
+const NEUTRAL = /^\s*(?:established|installed) \d+\w? ago(?:, (?:rekeying|reauth|expires) in \d+\w?)*\s*$|^\s*proposal: (?!.*kem)[a-z0-9-]+\s*$/i;
 
 // Only the negotiated key exchange of one established SA is proof. A configured proposal shows what the device could do.
 // `others` are the names of the other tunnels. Output that mentions one of them can't be assigned.
 export function parseIpsecProof({ name: tunnel, text }, others = []) {
-  const lines = String(text || '').split(/\r?\n/).filter((l) => l.trim());
+  const lines = String(text || '').split(/\r?\n/).filter((l) => l.trim() && !NEUTRAL.test(l));
   const states = lines.filter((l) => STATE.test(l));
   const up = states.length === 1 && UP.some((re) => re.test(states[0])) && !lines.some((l) => NOT_UP.test(l));
   const suites = lines.filter((l) => SUITE.test(l));
@@ -86,11 +88,11 @@ export function readEvidence({ originTests, originTestsComplete, ipsecProofs } =
 }
 
 // Evidence from the command line adds to the evidence that is stored in the collection.
-export function mergeEvidence(a, b) {
+export function mergeEvidence(a, b, tunnels = []) {
   const x = readEvidence(a || {}), y = readEvidence(b || {});
   const join = (p, q) => [...p, ...q.filter((n) => !p.some((o) => o.text === n.text && (o.name === n.name || /^Origin PQ test\b/m.test(n.text))))];
   // The device output has no date, so a new clear result for a tunnel replaces the stored one.
-  const renewed = new Set(y.ipsecProofs.filter((q) => parseIpsecProof(q).result !== 'UNKNOWN').map((q) => name(q.name).toLowerCase()));
+  const renewed = new Set(y.ipsecProofs.filter((q) => parseIpsecProof(q, tunnels).result !== 'UNKNOWN').map((q) => name(q.name).toLowerCase()));
   return { originTests: join(x.originTests, y.originTests), originTestsComplete: x.originTestsComplete || y.originTestsComplete, ipsecProofs: join(x.ipsecProofs.filter((q) => !renewed.has(name(q.name).toLowerCase())), y.ipsecProofs) };
 }
 

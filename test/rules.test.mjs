@@ -266,6 +266,7 @@ const ACCOUNTS = {
   good: {},
   workerPass: { workers: { domains: ['example.com app'], active: [], calls: ['app api.partner.example'], tests: { 'api.partner.example': 'pass' }, cut: false } },
   workerFail: { workers: { domains: ['example.com app'], active: [], calls: ['app api.partner.example'], tests: { 'api.partner.example': 'fail' }, cut: false } },
+  cron: { workers: { domains: [], active: [], calls: ['cron api.partner.example'], tests: { 'api.partner.example': 'fail' }, cut: false } },
   bad: { tunnels: ['old healthy conns=1 versions=2024.1.0'], deviceDefaultProfile: { tunnelProtocol: 'wireguard' }, deviceProfiles: ['a:wireguard'], ipsecTunnels: [{ name: 'b', applianceSite: false }], greTunnels: 1 },
   unused: { tunnels: [], deviceDefaultProfile: 'NOT_FOUND', deviceProfiles: [], ipsecTunnels: 'NOT_ENTITLED', greTunnels: 'NOT_ENTITLED' },
 };
@@ -572,4 +573,54 @@ test('turning on Automatic key exchange or pqh lowers neither score nor label wi
   const fail = { originTests: [originTest('FAIL')] };
   const [a, b] = [false, true].map((autoOriginKex) => run(collection([zone({ plan: 'Free Website', analytics: UNMEASURED, autoOriginKex })]), fail).facts);
   assert.deepEqual([a.score, a.label], [b.score, b.label]);
+});
+
+test('a DNS-only host stays visible next to a proxied wildcard when the DNS list is cut', () => {
+  const dns = (listed) => ({ counts: { direct: 1, tunnel: 1, originless: 1 }, cloudflareNames: ['*.example.com', 'app.example.com'], dnsOnlyWebCount: 1, dnsOnlyWeb: listed });
+  const acct = worker('pass', { calls: ['app legacy.example.com'], tests: { 'legacy.example.com': 'fail' } });
+  for (const listed of [[], ['legacy.example.com -> 20.8.8.8']]) {
+    assert.equal(statusOf(run(collection([zone({ dns: dns(listed) })], acct)), 'O6'), 'Amber');
+    assert.equal(statusOf(run(collection([zone({ dns: dns(listed), originComplianceModes: ['pqh'] })], acct)), 'O4'), 'Red');
+  }
+});
+
+test('a failed Worker read never hides a Worker without a route', () => {
+  const cron = (over) => run(collection([zone()], worker('fail', { domains: [], ...over })));
+  const base = cron({});
+  assert.equal(statusOf(base, 'O6'), 'Amber');
+  assert.equal(statusOf(cron({ domains: 'NO_PERMISSION' }), 'O6'), 'Amber');
+  for (const over of [{ calls: 'NO_PERMISSION' }, { calls: [], cut: true }]) {
+    const R = cron(over);
+    assert.equal(statusOf(R, 'O6a'), 'Unverified');
+    assert.ok(R.facts.score <= base.facts.score && R.facts.label !== 'Ready');
+  }
+  assert.equal(statusOf(run(collection()), 'O6a'), undefined);
+});
+
+test('full device output of known vendors gives a result', () => {
+  const result = (text) => parseIpsecProof({ name: 'branch-1', text }).result;
+  const swan = (ke) => `branch-1: #1, ESTABLISHED, IKEv2, 1a2b_i* 3c4d_r\n  local  'a' @ 192.0.2.1[4500]\n  remote 'b' @ 192.0.2.2[4500]\n  AES_GCM_16-256/PRF_HMAC_SHA2_384/ECP_384${ke}\n  established 120s ago, rekeying in 13412s\n  net: #1, reqid 1, INSTALLED, TUNNEL, ESP:AES_GCM_16-256\n    installed 120s ago, rekeying in 3305s, expires in 3840s`;
+  assert.deepEqual([result(swan('/KE1_ML_KEM_768')), result(swan(''))], ['PASS', 'FAIL']);
+  assert.equal(result(CISCO + ' Additional Key Exchange 1: 36'), 'PASS');
+  assert.equal(result('name: branch-1\nstatus: established 100-90s ago\nproposal: aes256gcm\naddke1: ML-KEM-768'), 'PASS');
+  for (const text of ['Interface state: up\nAdditional KE: ML-KEM-768', CISCO + 'AKE1: 36\nAKE1 negotiated: none', CISCO + 'Additional KE: ML-KEM-768\nPeer additional KE: none', 'status: established\nproposal: aes256gcm-mlkem768']) assert.equal(result(text), 'UNKNOWN', text);
+});
+
+test('new output that names another tunnel keeps the stored result', () => {
+  const up = 'branch-1: #1, ESTABLISHED, IKEv2\n';
+  const c = collection([zone()], account({ ipsecTunnels: [{ name: 'branch-1', applianceSite: false }, { name: 'branch-2', applianceSite: false }] }), { evidence: { ipsecProofs: [{ name: 'branch-1', text: up + 'ECP_384' }] } });
+  assert.equal(statusOf(run(c, { ipsecProofs: [{ name: 'branch-1', text: up + 'ECP_384/KE1_ML_KEM_768\npeer branch-2' }] }), 'Z3c'), 'Amber');
+});
+
+test('a test through a chain of DNS-only names that ends at Cloudflare is no proof', () => {
+  const dns = { counts: { direct: 1, tunnel: 1 }, directOrigins: ['www.example.com CNAME a.example.com'], cloudflareNames: ['t.example.com'], dnsOnlyWebCount: 2, dnsOnlyWeb: ['a.example.com -> b.example.com', 'b.example.com -> t.example.com'] };
+  assert.equal(statusOf(run(collection([zone({ analytics: UNMEASURED, dns })]), { originTests: [originTest('PASS', { target: 'a.example.com:443' })] }), 'O3u'), 'Unverified');
+});
+
+test('an origin on the draft group gets the same label with a stricter setting', () => {
+  const draft = { plan: 'Free Website', analytics: classical(undefined, 'X25519Kyber768Draft00') };
+  for (const opts of [{}, { originTests: [originTest('PASS')] }]) for (const [k, off, on] of [['autoOriginKex', false, true], ['originComplianceModes', [], ['pqh']]]) {
+    const [a, b] = [off, on].map((v) => run(collection([zone({ ...draft, [k]: v })]), opts).facts);
+    assert.ok(b.score >= a.score && LEVEL[b.label] >= LEVEL[a.label], `${k}: ${a.score} ${a.label} to ${b.score} ${b.label}`);
+  }
 });
