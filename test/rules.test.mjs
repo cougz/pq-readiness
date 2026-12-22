@@ -712,6 +712,24 @@ test('a cleared classical host stays a problem while a cut list leaves out traff
   assert.equal(statusOf(cut, 'O4'), 'Red');
   assert.equal(statusOf(cut, 'O3'), 'Amber');
   assert.match(JSON.stringify(cut.findings), /example\.com \(host not listed\)/);
+  // A remainder that sampled counts alone could explain leaves O4 Amber, not Red.
+  const small = run(mk(['X25519:101', 'X25519MLKEM768:800'], true), opts);
+  assert.notEqual(statusOf(small, 'O4'), 'Red');
+  assert.notEqual(statusOf(small, 'O4'), 'Green');
+  assert.equal(statusOf(small, 'O3'), 'Amber');
+});
+
+test('traffic to _domainconnect gives no evidence for a wildcard or any origin', () => {
+  const dns = { proxiedWeb: 1, counts: { direct: 1, tunnel: 0 }, directOrigins: ['*.example.com A 20.9.9.9'] };
+  const get = (origin, pqh) => run(collection([zone({ dns, originComplianceModes: pqh ? ['pqh'] : [], analytics: { originGroups: ['UNK:100', 'X25519MLKEM768:800', ...(origin.group === 'NONE' ? ['NONE:5'] : ['X25519:5'])], originPqHosts: [], originClassicalHosts: origin.group === 'NONE' ? [] : [`_domainconnect.example.com X25519 5 [notInDns]`], originNoneHosts: origin.group === 'NONE' ? ['_domainconnect.example.com NONE 5 [notInDns]'] : [] } })]));
+  for (const origin of [{ group: 'X25519' }, { group: 'NONE' }]) for (const pqh of [false, true]) {
+    const R = get(origin, pqh);
+    assert.equal(statusOf(R, 'O3u'), 'Unverified', `${origin.group} pqh=${pqh}: the wildcard is still untested`);
+    if (pqh) assert.equal(statusOf(R, 'O4'), 'Amber', `${origin.group} with pqh is open, not Red`);
+    const all = JSON.stringify(R.findings);
+    assert.doesNotMatch(all, /_domainconnect/, 'no finding names the record');
+    assert.doesNotMatch(all, /host not listed/, 'no count is left over');
+  }
 });
 
 test('every report names what it does not cover, in its own language', () => {
