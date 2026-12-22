@@ -7,13 +7,13 @@ import { STATUS, RANK, AREA_OF, computeScore, reportScore } from './score.mjs';
 
 const EVIDENCE = ['Measured', 'Configured', 'Inferred', 'Not measured'];
 // Bump when the HTML or CSS changes, so the Worker re-renders reports it stored with an older renderer.
-export const RENDER_VERSION = '2026-12-22e';
+export const RENDER_VERSION = '2026-12-22f';
 
 export const L = {
   en: {
     eyebrow: 'Post-quantum readiness', assessment: 'Assessment', readOnly: 'Read-only assessment', account: 'Account', zones: 'zones', zonesKpi: 'Zones assessed, with account settings', preparedBy: 'Prepared by',
-    score: 'Readiness score', of100: '/ 100', scored: (n, i) => `Covers ${n} areas. ${i} more areas hold only information.`,
-    summary: 'Summary', path: 'Where post-quantum protection holds', pathSub: 'The request path from visitor to origin, and the services around it. Select an area to see its findings.',
+    score: 'Readiness score', of100: '/ 100', scored: (n, i) => `Covers ${n} areas. ${i} more areas contain information only.`,
+    summary: 'Summary', path: 'Where post-quantum protection applies', pathSub: 'The request path from visitor to origin, and the services around it. Select an area to see its findings.',
     around: 'Around the path', nodeVisitors: 'Visitors', nodeVisitorsSub: 'Browsers, apps, API clients', nodeEdge: 'Cloudflare', nodeEdgeSub: 'Edge network', nodeOrigin: 'Origin servers', nodeOriginSub: 'Your servers and services',
     legend: 'Legend', measured: (h) => `Measured in the last ${h} hours`, visitorPq: 'Share of TLS requests per zone that used X25519MLKEM768', requests: 'TLS requests',
     keyDates: 'Key dates', inPlace: 'What is already in place', plan: 'Action plan', week: 'This week', quarter: 'This quarter', programme: 'Programme',
@@ -29,7 +29,7 @@ export const L = {
   de: {
     eyebrow: 'Post-Quanten-Readiness', assessment: 'Assessment', readOnly: 'Nur lesender Zugriff', account: 'Account', zones: 'Zonen', zonesKpi: 'Geprüfte Zonen, mit Account-Einstellungen', preparedBy: 'Erstellt von',
     score: 'Readiness-Score', of100: '/ 100', scored: (n, i) => `Bewertet ${n} Bereiche. ${i} weitere Bereiche enthalten nur Hinweise.`,
-    summary: 'Zusammenfassung', path: 'Wo der Post-Quanten-Schutz greift', pathSub: 'Der Weg einer Anfrage vom Besucher zum Origin und die Dienste darum herum. Wählen Sie einen Bereich, um seine Befunde zu sehen.',
+    summary: 'Zusammenfassung', path: 'Wo der Post-Quanten-Schutz gilt', pathSub: 'Der Weg einer Anfrage vom Besucher zum Origin und die Dienste darum herum. Wählen Sie einen Bereich, um seine Befunde zu sehen.',
     around: 'Rund um den Pfad', nodeVisitors: 'Besucher', nodeVisitorsSub: 'Browser, Apps, API-Clients', nodeEdge: 'Cloudflare', nodeEdgeSub: 'Edge-Netzwerk', nodeOrigin: 'Origin-Server', nodeOriginSub: 'Ihre Server und Dienste',
     legend: 'Legende', measured: (h) => `Gemessen in den letzten ${h} Stunden`, visitorPq: 'Anteil der TLS-Anfragen pro Zone mit X25519MLKEM768', requests: 'TLS-Anfragen',
     keyDates: 'Wichtige Termine', inPlace: 'Was bereits umgesetzt ist', plan: 'Maßnahmenplan', week: 'Diese Woche', quarter: 'Dieses Quartal', programme: 'Programm',
@@ -189,25 +189,25 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     stackTitle: 'Post-Quanten-<br>Readiness<br><em>im Überblick.</em>',
     stackCopy: 'Sieben OSI-Ebenen liegen unter Ihrem Cloudflare-Account. Ziehen Sie zum Drehen, oder klicken Sie eine Ebene an.',
     stackAria: `Explosionsmodell des OSI-Stacks mit dem analysierten Cloudflare-Account ${customer} als oberster Ebene.`,
-    notesLeft: 'ABB. 08 — OSI-STACK', notesRight: `${m.zoneCount} ${T.zones} · ${T.account} ${m.accountName}`, reset: 'Zurücksetzen',
+    notesLeft: 'ABB. 08 OSI-STACK', notesRight: `${m.zoneCount} ${T.zones} · ${T.account} ${m.accountName}`, reset: 'Zurücksetzen',
     chStatus: 'Status', chFindings: 'Befunde', chPlan: 'Plan', chDetails: 'Details',
     scoreTitle: `${T.labels[label].replace(/\.$/, '')}.<br><em>${score ?? '?'}</em> von 100.`,
-    scoreNote: `${evidenceText} · ${infoCount} nur mit Hinweisen. ${unverifiedText ? unverifiedText + ' ' : ''}Der Score ist eine Orientierung, keine Zertifizierung.`,
+    scoreNote: `${evidenceText} · ${infoCount} nur mit Hinweisen. ${unverifiedText ? unverifiedText + ' ' : ''}Der Score zeigt, wo Sie anfangen sollten. Er ist keine Zertifizierung.`,
     kpiZones: 'Zonen im Umfang', kpiPq: 'PQ-Anteil Besucher', kpiFindings: 'Befunde', kpiNext: 'Erhoben',
-    zonesKicker: `Gemessener Traffic · ${m.windowHours || 24} Stunden`, zonesTitle: 'Wo Besucher<br>heute stehen.', zonesWhere: 'Besucher pro Zone',
+    zonesKicker: `Gemessener Traffic · ${m.windowHours || 24} Stunden`, zonesTitle: 'Besucherverkehr<br>pro Zone.', zonesWhere: 'Besucher pro Zone',
     zonesCopy: 'Anteil der TLS-Anfragen mit X25519MLKEM768 im letzten Messfenster.', zonesFootLeft: `Gemessen über ${m.windowHours || 24} Stunden · GraphQL`,
     zonesFootZero: 'Zonen ohne gemessenen TLS-Traffic bleiben bei null', noTraffic: 'Kein Traffic',
-    findingsTitle: 'Was einen Blick<br><em>braucht.</em>', findingsWhere: 'Alle Befunde',
+    findingsTitle: 'Befunde zum<br><em>Prüfen.</em>', findingsWhere: 'Alle Befunde',
     findingsCopy: 'Wichtige Befunde zuerst, danach bestandene und informative Prüfungen. Klicken Sie eine Karte für Details und Quellen.',
     planTitle: 'Diese Woche,<br>dann das <em>Quartal.</em>', planWhere: 'Woche, Quartal, Programm',
-    detailsKicker: 'Abdeckung und Grenzen', detailsTitle: 'Was steht,<br>und was <em>offen</em> blieb.', detailsLabel: 'Abdeckung',
+    detailsKicker: 'Abdeckung und Grenzen', detailsTitle: 'Was funktioniert,<br>und was <em>fehlt.</em>', detailsLabel: 'Abdeckung',
     zonesBtn: (n) => `Fakten pro Zone (${n})`, noInPlace: 'Keine abgeschlossenen Punkte erfasst.',
     outroTitle: 'Bereit für<br><em>den nächsten Schritt.</em>', outroLabel: 'Export',
     outroFallback: 'Das Assessment ist abgeschlossen. Der Maßnahmenplan zeigt die nächsten Schritte.',
     outroSideStat: () => `${T.assessment} · ${fmtDatePlain(m.collectedAt)} · Keine Zertifizierung`,
     areasRow: 'Status pro Bereich', oneTitle: 'Einseiter', openOne: 'Einseiter / PDF', printL: 'Einseiter drucken oder als PDF',
     copyMd: 'Für einen Agenten kopieren', copyRaw: 'Vollständige Analyse kopieren', retestLabel: 'Erneut testen', copied: 'Kopiert', copyFailed: 'Kopieren nicht erlaubt. Bitte den Text von Hand kopieren.',
-    agentIntro: (c) => `Hier ist ein Bericht, den ich bekommen habe. Hilf mir, das zu beheben. Der Bericht unten ist ein Read-only-Assessment der Post-Quanten-Bereitschaft von ${c}, und du hast Zugriff auf dieses Cloudflare-Konto. Prüfe die Befunde am Konto, beginne mit den Maßnahmen für diese Woche, prüfe die Cloudflare-Dokumentation, und frage nach, bevor du etwas änderst. Sag nicht, RSA oder elliptische Kurven seien gebrochen, und versprich keine Compliance.`,
+    agentIntro: (c) => `Hier ist ein Bericht, den ich bekommen habe. Hilf mir, das zu beheben. Der Bericht unten ist ein Nur-Lese-Assessment der Post-Quanten-Bereitschaft von ${c}, und du hast Zugriff auf dieses Cloudflare-Konto. Prüfe die Befunde am Konto, beginne mit den Maßnahmen für diese Woche, prüfe die Cloudflare-Dokumentation, und frage nach, bevor du etwas änderst. Sag nicht, RSA oder elliptische Kurven seien gebrochen, und versprich keine Compliance.`,
   } : {
     brand: 'PQ readiness', autoplay: 'Autoplay', pause: 'Pause', sound: 'Sound', muteSound: 'Mute sound', turnSoundOn: 'Turn sound on', contents: 'Contents', prev: 'Previous', next: 'Next', close: 'Close',
     details: 'Details +', emptyText: 'No findings in this view.',
@@ -215,25 +215,25 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     stackTitle: 'Account<br>post-quantum<br><em>readiness.</em>',
     stackCopy: 'Seven OSI layers sit below your Cloudflare account. Drag to turn the stack, or click any layer to inspect it.',
     stackAria: `An exploded model of the OSI stack with the analyzed Cloudflare account ${customer} on top.`,
-    notesLeft: 'FIG. 08 — OSI STACK', notesRight: `${m.zoneCount} ${T.zones} · ${T.account} ${m.accountName}`, reset: 'Reset',
+    notesLeft: 'FIG. 08 OSI STACK', notesRight: `${m.zoneCount} ${T.zones} · ${T.account} ${m.accountName}`, reset: 'Reset',
     chStatus: 'Status', chFindings: 'Findings', chPlan: 'Plan', chDetails: 'Details',
     scoreTitle: `${T.labels[label].replace(/\.$/, '')}.<br><em>${score ?? '?'}</em> of 100.`,
-    scoreNote: `${evidenceText} · ${infoCount} more with information only. ${unverifiedText ? unverifiedText + ' ' : ''}The score is a conversation aid, not a certification.`,
+    scoreNote: `${evidenceText} · ${infoCount} more with information only. ${unverifiedText ? unverifiedText + ' ' : ''}The score shows where to start. It is not a certification.`,
     kpiZones: 'Zones in scope', kpiPq: 'Visitor PQ share', kpiFindings: 'Findings', kpiNext: 'Assessed',
-    zonesKicker: `Measured traffic · ${m.windowHours || 24} hours`, zonesTitle: 'Where visitors<br>stand today.', zonesWhere: 'Visitors by zone',
+    zonesKicker: `Measured traffic · ${m.windowHours || 24} hours`, zonesTitle: 'Visitor traffic<br>by zone.', zonesWhere: 'Visitors by zone',
     zonesCopy: 'Share of TLS requests that negotiated X25519MLKEM768 in the last measured window.', zonesFootLeft: `Measured over ${m.windowHours || 24} hours · GraphQL`,
     zonesFootZero: 'Zones without measured TLS traffic stay at zero', noTraffic: 'No traffic',
-    findingsTitle: 'What needs<br><em>a look.</em>', findingsWhere: 'All findings',
+    findingsTitle: 'Findings to<br><em>review.</em>', findingsWhere: 'All findings',
     findingsCopy: 'Priority findings first, then passed and informational checks. Open any card for why, fix and sources.',
     planTitle: 'This week,<br>then the <em>quarter.</em>', planWhere: 'This week, quarter, programme',
-    detailsKicker: 'Coverage and limits', detailsTitle: 'What works,<br>and what was <em>skipped.</em>', detailsLabel: 'Coverage',
+    detailsKicker: 'Coverage and limits', detailsTitle: 'What works,<br>and what was <em>left out.</em>', detailsLabel: 'Coverage',
     zonesBtn: (n) => `Facts per zone (${n})`, noInPlace: 'No completed items recorded.',
     outroTitle: 'Ready for<br><em>the next step.</em>', outroLabel: 'Export',
-    outroFallback: 'The assessment is complete. Use the action plan to guide the next changes.',
+    outroFallback: 'The assessment is complete. The action plan lists the next steps.',
     outroSideStat: () => `${T.assessment} · ${fmtDatePlain(m.collectedAt)} · Not a certification`,
     areasRow: 'Status by area', oneTitle: 'One-pager', openOne: 'One-pager / PDF', printL: 'Print the one-pager or save as PDF',
     copyMd: 'Copy for an agent', copyRaw: 'Copy full analysis', retestLabel: 'Test again', copied: 'Copied', copyFailed: 'Copying was blocked. Select the text and copy it by hand.',
-    agentIntro: (c) => `Here is a report I've got, help me fix it. The report below is a read-only post-quantum readiness assessment of ${c}, and you have access to that Cloudflare account. Check the findings against the account, start with the actions for this week, check the Cloudflare documentation, and ask before you change anything. Do not say RSA or elliptic curves are broken, and do not promise compliance.`,
+    agentIntro: (c) => `Here is a report I received. Help me fix it. The report below is a read-only post-quantum readiness assessment of ${c}. You have access to that Cloudflare account. Check the findings against the account, start with the actions for this week, check the Cloudflare documentation, and ask before you change anything. Do not say RSA or elliptic curves are broken, and do not promise compliance.`,
   };
 
   // 7-step glass palette + domain-specific etched art per area
@@ -247,21 +247,21 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
     { tint: '236 226 212', alpha: 0.38, light: false, warm: 0.34 },
   ];
   const osiLayers = de ? [
-    { label: 'L1 BITÜBERTRAGUNG', spec: 'IEEE 802.3', idLabel: 'L1', art: { type: 'wave' }, callout: { tag: 'L1 BITÜBERTRAGUNG', sentence: 'Bits auf der Leitung, als Signal geätzt.', stat: 'IEEE 802.3' } },
+    { label: 'L1 BITÜBERTRAGUNG', spec: 'IEEE 802.3', idLabel: 'L1', art: { type: 'wave' }, callout: { tag: 'L1 BITÜBERTRAGUNG', sentence: 'Bits auf der Leitung, als Signal dargestellt.', stat: 'IEEE 802.3' } },
     { label: 'L2 SICHERUNG', spec: 'IEEE 802.1Q', idLabel: 'L2', art: { type: 'frames' }, callout: { tag: 'L2 SICHERUNG', sentence: 'Frames mit Quelle, Ziel und Prüfsumme.', stat: 'IEEE 802.1Q' } },
     { label: 'L3 VERMITTLUNG', spec: 'RFC 791', idLabel: 'L3', art: { type: 'mesh', route: [0, 5, 6, 11] }, callout: { tag: 'L3 VERMITTLUNG', sentence: 'Ein Pfad durch das Netz.', stat: 'RFC 791' } },
     { label: 'L4 TRANSPORT', spec: 'RFC 9293', idLabel: 'L4', art: { type: 'handshake' }, callout: { tag: 'L4 TRANSPORT', sentence: 'SYN, SYN-ACK, ACK, dann Daten.', stat: 'RFC 9293' } },
-    { label: 'L5 SITZUNG', spec: 'RFC 1001', idLabel: 'L5', art: { type: 'rings', label: 'OPEN' }, callout: { tag: 'L5 SITZUNG', sentence: 'Zwei Endpunkte eröffnen ein Gespräch.', stat: 'RFC 1001' } },
-    { label: 'L6 DARSTELLUNG', spec: 'RFC 8259', idLabel: 'L6', art: { type: 'glyphs' }, callout: { tag: 'L6 DARSTELLUNG', sentence: 'Kodierung, Verschlüsselung und die Form der Daten.', stat: 'RFC 8259' } },
-    { label: 'L7 ANWENDUNG', spec: 'RFC 9110', idLabel: 'L7', art: { type: 'window' }, callout: { tag: 'L7 ANWENDUNG', sentence: 'Das Fenster, das Menschen tatsächlich nutzen.', stat: 'RFC 9110' } },
+    { label: 'L5 SITZUNG', spec: 'RFC 1001', idLabel: 'L5', art: { type: 'rings', label: 'OPEN' }, callout: { tag: 'L5 SITZUNG', sentence: 'Zwei Endpunkte eröffnen eine Sitzung.', stat: 'RFC 1001' } },
+    { label: 'L6 DARSTELLUNG', spec: 'RFC 8259', idLabel: 'L6', art: { type: 'glyphs' }, callout: { tag: 'L6 DARSTELLUNG', sentence: 'Kodierung, Verschlüsselung und das Datenformat.', stat: 'RFC 8259' } },
+    { label: 'L7 ANWENDUNG', spec: 'RFC 9110', idLabel: 'L7', art: { type: 'window' }, callout: { tag: 'L7 ANWENDUNG', sentence: 'Das Fenster, das Menschen nutzen.', stat: 'RFC 9110' } },
   ] : [
-    { label: 'L1 PHYSICAL', spec: 'IEEE 802.3', idLabel: 'L1', art: { type: 'wave' }, callout: { tag: 'L1 PHYSICAL', sentence: 'Bits on the wire, etched as signal.', stat: 'IEEE 802.3' } },
+    { label: 'L1 PHYSICAL', spec: 'IEEE 802.3', idLabel: 'L1', art: { type: 'wave' }, callout: { tag: 'L1 PHYSICAL', sentence: 'Bits on the wire, shown as a signal.', stat: 'IEEE 802.3' } },
     { label: 'L2 DATA LINK', spec: 'IEEE 802.1Q', idLabel: 'L2', art: { type: 'frames' }, callout: { tag: 'L2 DATA LINK', sentence: 'Frames, with a source, a destination and a checksum.', stat: 'IEEE 802.1Q' } },
-    { label: 'L3 NETWORK', spec: 'RFC 791', idLabel: 'L3', art: { type: 'mesh', route: [0, 5, 6, 11] }, callout: { tag: 'L3 NETWORK', sentence: 'A route through the mesh.', stat: 'RFC 791' } },
+    { label: 'L3 NETWORK', spec: 'RFC 791', idLabel: 'L3', art: { type: 'mesh', route: [0, 5, 6, 11] }, callout: { tag: 'L3 NETWORK', sentence: 'A route through the network.', stat: 'RFC 791' } },
     { label: 'L4 TRANSPORT', spec: 'RFC 9293', idLabel: 'L4', art: { type: 'handshake' }, callout: { tag: 'L4 TRANSPORT', sentence: 'SYN, SYN-ACK, ACK, then data.', stat: 'RFC 9293' } },
-    { label: 'L5 SESSION', spec: 'RFC 1001', idLabel: 'L5', art: { type: 'rings', label: 'OPEN' }, callout: { tag: 'L5 SESSION', sentence: 'Two peers open a conversation.', stat: 'RFC 1001' } },
-    { label: 'L6 PRESENTATION', spec: 'RFC 8259', idLabel: 'L6', art: { type: 'glyphs' }, callout: { tag: 'L6 PRESENTATION', sentence: 'Encoding, encryption and the shape of the data.', stat: 'RFC 8259' } },
-    { label: 'L7 APPLICATION', spec: 'RFC 9110', idLabel: 'L7', art: { type: 'window' }, callout: { tag: 'L7 APPLICATION', sentence: 'The window people actually use.', stat: 'RFC 9110' } },
+    { label: 'L5 SESSION', spec: 'RFC 1001', idLabel: 'L5', art: { type: 'rings', label: 'OPEN' }, callout: { tag: 'L5 SESSION', sentence: 'Two peers open a session.', stat: 'RFC 1001' } },
+    { label: 'L6 PRESENTATION', spec: 'RFC 8259', idLabel: 'L6', art: { type: 'glyphs' }, callout: { tag: 'L6 PRESENTATION', sentence: 'Encoding, encryption and the data format.', stat: 'RFC 8259' } },
+    { label: 'L7 APPLICATION', spec: 'RFC 9110', idLabel: 'L7', art: { type: 'window' }, callout: { tag: 'L7 APPLICATION', sentence: 'The window that people use.', stat: 'RFC 9110' } },
   ];
   const layers = osiLayers.map((def, i) => ({ ...glass[i], ...def }));
 
@@ -412,7 +412,7 @@ export function renderHtml(R, { css, checksMd, links = {} } = {}) {
       label: D.outroLabel, tip: D.outroLabel, where: D.outroLabel,
       kicker: `${T.readOnly} · ${fmtDatePlain(m.collectedAt)}`,
       titleHtml: D.outroTitle,
-      copy: firstWeek ? (de ? `Die wichtigsten Schritte liegen vor. Erster Schritt diese Woche: ${firstWeek}` : `The stack is ready for the next move. First step this week: ${firstWeek}`) : D.outroFallback,
+      copy: firstWeek ? (de ? `Das Assessment ist abgeschlossen. ${firstWeek} Beginnen Sie mit diesem Schritt.` : `The assessment is complete. ${firstWeek} Start with this step.`) : D.outroFallback,
       export: { copyMd: D.copyMd, copyRaw: D.copyRaw, copied: D.copied, openOne: D.openOne, retest: links.retest || '', retestLabel: D.retestLabel },
       history: historyList,
       side: {
@@ -487,14 +487,14 @@ ${onepager}
 const MD_L = {
   en: {
     title: (c) => `Post-quantum readiness of ${c}`,
-    intro: (v, d) => `Read-only assessment of Cloudflare settings, collected on ${d}. Rules version ${v}. Code set every status, the score, the findings and the actions. Only the summary may be written by AI.`,
-    aiSummary: 'The summary was written by AI from the finished report and checked by a lint.', area: 'Area', status: 'Status', result: 'Result', reason: 'Reason',
+    intro: (v, d) => `Read-only assessment of Cloudflare settings, collected on ${d}. Rules version ${v}. The rules engine set every status, the score, the findings and the actions. AI may write only the summary.`,
+    aiSummary: 'AI wrote the summary from the finished report. A lint checked it.', area: 'Area', status: 'Status', result: 'Result', reason: 'Reason',
     zone: 'Zone', share: 'Post-quantum share', date: 'Date', event: 'Event', evidence: 'Evidence', zonesL: 'Zones', ownerL: 'Owner', refs: (r) => (r.length > 1 ? 'findings ' : 'finding ') + r.join(', '), byArea: 'Status by area',
     window: 'Analytics window', hours: (h) => `${h} hours`, plan: 'Plan', collected: 'Collected', overall: 'Visitor post-quantum share overall',
   },
   de: {
     title: (c) => `Post-Quanten-Readiness von ${c}`,
-    intro: (v, d) => `Assessment der Cloudflare-Einstellungen mit nur lesendem Zugriff, erhoben am ${d}. Regelversion ${v}. Code hat jeden Status, den Score, die Befunde und die Maßnahmen festgelegt. Nur die Zusammenfassung darf von einer KI stammen.`,
+    intro: (v, d) => `Assessment der Cloudflare-Einstellungen mit nur lesendem Zugriff, erhoben am ${d}. Regelversion ${v}. Der Code hat jeden Status, den Score, die Befunde und die Maßnahmen festgelegt. Eine KI darf nur die Zusammenfassung schreiben.`,
     aiSummary: 'Die Zusammenfassung hat eine KI aus dem fertigen Bericht geschrieben, ein Lint hat sie geprüft.', area: 'Bereich', status: 'Status', result: 'Ergebnis', reason: 'Begründung',
     zone: 'Zone', share: 'Post-Quanten-Anteil', date: 'Datum', event: 'Ereignis', evidence: 'Evidenz', zonesL: 'Zonen', ownerL: 'Verantwortlich', refs: (r) => (r.length > 1 ? 'Befunde ' : 'Befund ') + r.join(', '), byArea: 'Status pro Bereich',
     window: 'Analysezeitraum', hours: (h) => `${h} Stunden`, plan: 'Plan', collected: 'Erhoben', overall: 'Post-Quanten-Anteil der Besucher insgesamt',

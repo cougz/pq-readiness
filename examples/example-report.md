@@ -1,6 +1,6 @@
 # Post-quantum readiness of Example AG
 
-> Read-only assessment of Cloudflare settings, collected on 22 Dec 2026. Rules version 2026-12-22. Code set every status, the score, the findings and the actions. Only the summary may be written by AI.
+> Read-only assessment of Cloudflare settings, collected on 22 Dec 2026. Rules version 2026-12-22. The rules engine set every status, the score, the findings and the actions. AI may write only the summary.
 
 - **Readiness score** 63 / 100, Not fully verified. Evidence for 2 of 4 areas. An area without evidence counts half, or zero if a setting couldn't be read. With all results, the score is between 38 and 88.
 - **Account** Example AG Production (Enterprise, Free), 4 zones
@@ -36,7 +36,7 @@ Example AG scores 63 of 100, and its readiness for post-quantum encryption is no
 
 - Every zone supports TLS 1.3 and Encrypted Client Hello.
 - No zone accepts TLS 1.0 or 1.1.
-- The zones have no uploaded or Keyless certificates, so the 2027 browser deadlines need no work there.
+- The zones have no uploaded or Keyless certificates, so the 2027 browser deadlines require no action there.
 - Automatic key exchange is on for example.org, where the scan has no public origin to test.
 - The tunnel `office-tunnel` runs cloudflared 2026.10.3 with 8 connections. This version uses post-quantum key agreement by default.
 - Every device profile uses MASQUE, the post-quantum tunnel protocol of the Cloudflare One Client.
@@ -102,7 +102,7 @@ Automatic key exchange is on for example.io and example.com, but no measured con
 - **Evidence** Not measured
 - **Zones** example.io, example.com
 - **Why it matters** The setting alone proves nothing. The scan skips Tunnel, Workers and private addresses, and the API doesn't show its result. Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls.
-- **Fix** Keep the setting on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.
+- **Fix** Keep the setting on where the zone has public origins. The first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.
 - **Owner** customer
 - **To confirm** A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms it.
 - **Partner service** Origin PQ upgrade
@@ -135,7 +135,7 @@ The tunnel `office-tunnel` is healthy, with 8 connections on cloudflared 2026.10
 Authenticated Origin Pulls is off on every zone.
 
 - **Evidence** Configured
-- **Why it matters** All origins are or Cloudflare products, so it isn't needed today.
+- **Why it matters** All origins are Tunnel or Cloudflare products, so it isn't needed today.
 - **Fix** No action needed.
 - **Owner** customer
 - **Partner service** Crypto inventory and PQ roadmap
@@ -280,7 +280,7 @@ Cloudflare manages the Gateway CA. It uses ECDSAWithSHA256 and is valid until 30
 - Origins, load balancer pools and other targets without measured traffic or a supplied origin test. The check never connects to an origin itself.
 - Internal traffic such as service bindings, Durable Objects, queues and other Worker bindings, and hosts outside the last 7 days of Worker analytics.
 - The code and configuration of origins, Workers and client applications, and the private keys of certificates.
-- Services outside Cloudflare, such as identity providers and internal PKI. The questions for the customer are not part of this report. The result is not an audit or a certification.
+- Services outside Cloudflare, such as identity providers and internal PKI. This report does not include the questions for the customer. It is not an audit or a certification.
 - Visitor connections to DNS-only hostnames. They don't pass through Cloudflare, so only their records are read.
 - Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.
 - Zones outside the selected scope and other accounts.

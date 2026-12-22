@@ -52,7 +52,7 @@ Every report lists these limits under **Not covered**. The check doesn't look at
 - Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.
 - Zones outside the selected scope and other accounts.
 
-The result is a conversation aid, not an audit or a certification.
+The result is not an audit or a certification.
 
 ## Deploy the Worker
 

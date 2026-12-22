@@ -15,7 +15,7 @@
    - **Partly ready**: fewer than half are Green.
 5. A dated Red (C1 before 23 Feb 2027) goes first in "This week", whatever the score.
 
-The score is a conversation aid, not a certification. Say so in the report.
+The score is not a certification. Say so in the report.
 
 Comparing two reports: `delta.causes` lists the findings that lowered the score, and the summary names them. `delta.resolved` never lists a finding that disappeared because a read failed or its evidence is missing. `delta.rulesChanged` is true when the two reports used different values of `meta.rulesVersion`. The summary then says that the scores aren't directly comparable, and `delta.resolved` is empty, because other rules can drop a finding without any change in the account.
 

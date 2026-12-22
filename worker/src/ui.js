@@ -94,7 +94,7 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
     <div class="card"><span class="cap-k">Recommended</span><h3>Sign in with Cloudflare</h3><p>You approve read-only scopes on the Cloudflare consent page. You can untick any of them, and the matching checks then show as Unverified.</p>
       <a class="btn" href="/auth/cloudflare/start">Sign in with Cloudflare</a>
       <details><summary>Scopes this asks for</summary><p style="margin-top:8px">${READ_SCOPES.map((s) => `<code>${esc(s)}</code>`).join(' ')}</p></details></div>
-    <div class="card"><span class="cap-k">Alternative</span><h3>Paste a read-only API token</h3><p>Create a token under My Profile, API Tokens with the read permissions below, for the account and its zones.</p>
+    <div class="card"><span class="cap-k">Alternative</span><h3>Paste a read-only API token</h3><p>Create a token under My Profile, API Tokens, with the read permissions below for the account and its zones.</p>
       <form id="tokenForm" class="row"><input class="in" id="token" type="password" autocomplete="off" placeholder="API token" style="flex:1;min-width:200px" required><button class="btn">Connect</button></form>
       <details><summary>Permissions to grant (all Read)</summary><ul>${perms}</ul><p style="margin-top:8px"><a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Create a token in the dashboard</a></p></details></div>
   </div>
@@ -119,12 +119,12 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
     </div></details>
   <div class="row" style="margin-top:22px"><button class="btn" id="run">Run the assessment</button><button class="btn ghost" id="disconnect" type="button">Disconnect account</button></div>
 </section>
-<section class="sec" id="progress" hidden><div class="sh"><span class="sn">03</span><div><h2>Running the assessment</h2><p class="sub" id="progSub">This usually takes one to three minutes. You can leave the page; the report appears under My reports.</p></div></div>
+<section class="sec" id="progress" hidden><div class="sh"><span class="sn">03</span><div><h2>Running the assessment</h2><p class="sub" id="progSub">This usually takes one to three minutes. You can leave the page. The report appears under My reports.</p></div></div>
   <ol class="steps"><li data-k="collect"><b>01</b><span id="collectLabel">Read settings, certificates and traffic</span></li><li data-k="evaluate"><b>02</b>Score every area with the rules</li><li data-k="narrate"><b>03</b>Write the summary</li><li data-k="render"><b>04</b>Build the report</li></ol>
   <div id="progMsg"></div>
 </section>
 <section class="sec" id="reports"><div class="sh"><span class="sn">04</span><div><h2>My reports</h2><p class="sub">Only you can see these. They are deleted after 30 days.</p></div></div><div id="reportList"><p class="sub">Loading…</p></div></section>
-<footer class="foot">The assessment uses only read access and public sources. It is not a certification, and product dates are Cloudflare's current targets. The report lists what it does not cover, including Snippets, Cloud Connector, DNS-only hostnames and untested origin paths.</footer>
+<footer class="foot">The assessment only reads settings and uses public sources. It is not a certification, and product dates are Cloudflare's current targets. The report lists what it does not cover, including Snippets, Cloud Connector, DNS-only hostnames and untested origin paths.</footer>
 </div>
 <script>
 const $=s=>document.querySelector(s);
@@ -133,7 +133,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 let accounts=[],reportsCache=[],lang='en',retestAcc=new URLSearchParams(location.search).get('retest')||'',retestPrev=new URLSearchParams(location.search).get('prev')||'';
 function setLang(v){lang=v==='de'?'de':'en';document.querySelectorAll('#lang button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===lang))}
 function showPrevBanner(id){const prev=reportsCache.find(r=>r.accountId===id);const b=$('#prevBanner');if(!prev){b.hidden=true;return}
- b.hidden=false;b.innerHTML='Last tested <b>'+esc((prev.collectedAt||'').slice(0,10))+'</b>: <b>'+esc(prev.score)+' / 100</b> ('+esc(prev.label)+'). This run will compare against it and refine the summary.';
+ b.hidden=false;b.innerHTML='Last tested <b>'+esc((prev.collectedAt||'').slice(0,10))+'</b>: <b>'+esc(prev.score)+' / 100</b> ('+esc(prev.label)+'). This run compares against it and updates the summary.';
  if(prev.lang)setLang(prev.lang);if(prev.customer&&!$('#customer').dataset.edited)$('#customer').value=prev.customer}
 async function loadSession(){const s=await api('/api/session');if(!s.connected){$('#connectCards').hidden=false;$('#connected').hidden=true;$('#scope').hidden=true;return}
  $('#connectCards').hidden=true;$('#connected').hidden=false;$('#connected').textContent=(s.kind==='oauth'?'Signed in with Cloudflare':'Connected with an API token')+'. The connection ends after one hour.';

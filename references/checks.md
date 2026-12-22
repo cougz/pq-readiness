@@ -81,7 +81,7 @@ Source keys used below:
 
 The browser root programs distrust public CA certificates with P-256 keys, Windows from 23 Feb 2027 and Chrome, Apple and Edge from 15 Mar 2027 (S1). Cloudflare plans to reissue every Cloudflare-managed edge certificate on P-384 chains and P-384 leaf keys by 15 Jan 2027 (S1). Customers act only on certificates they upload.
 
-The API shows the signature algorithm of each certificate, not the key of the issuing CA. `ECDSAWithSHA256` very likely means a P-256 issuing CA; `ECDSAWithSHA384` a P-384 one; `SHA256WithRSA` an RSA CA, which the P-256 distrust doesn't affect. This is **Inferred**. Confirm with the customer's Security Center insight `tls_ecdsa_p256` (C5) or a chain test (`scripts/origin-test.sh <hostname> <hostname>` prints the key of every certificate in the chain).
+The API shows the signature algorithm of each certificate, not the key of the issuing CA. `ECDSAWithSHA256` points to a P-256 issuing CA; `ECDSAWithSHA384` a P-384 one; `SHA256WithRSA` an RSA CA, which the P-256 distrust doesn't affect. This is **Inferred**. Confirm with the customer's Security Center insight `tls_ecdsa_p256` (C5) or a chain test (`scripts/origin-test.sh <hostname> <hostname>` prints the key of every certificate in the chain).
 
 | ID | Field | Rule | Fix and owner | Source |
 |---|---|---|---|---|
@@ -182,7 +182,7 @@ Every report lists these limits under **Not covered**. The check doesn't look at
 - Edge checks of proxied hostnames beyond the 8 busiest per zone. Radar tests only those, though the analytics cover the traffic.
 - Zones outside the selected scope and other accounts.
 
-The result is a conversation aid, not an audit or a certification.
+The result is not an audit or a certification.
 
 ## Partner services to name per finding
 
