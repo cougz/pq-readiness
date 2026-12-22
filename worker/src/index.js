@@ -2,12 +2,13 @@
 // Cloudflare Access gates the site; the customer account is connected with Cloudflare sign-in (MCP OAuth)
 // or a pasted read-only API token, and both reach the same MCP `execute` path.
 import { verifyAccessJwt } from './access.js';
-import { createSession, getSession, deleteSession, clearCookie, bearer, sha256hex } from './session.js';
-import { appPage, messagePage } from './ui.js';
+import { createSession, getSession, deleteSession, clearCookie, bearer, sha256hex, sessionKeyOk } from './session.js';
+import { appPage, messagePage, setupPage } from './ui.js';
 import { renderHtml, renderMarkdown, RENDER_VERSION } from '../../scripts/lib/render.mjs';
 import reportCss from '../../scripts/report.css';
 import checksMd from '../../references/checks.md';
 import { McpClient } from '../../scripts/lib/mcp.mjs';
+import { readEvidence } from '../../scripts/lib/evidence.mjs';
 import { registerClient, pkcePair, randomString, authorizeUrl, exchangeCode, revoke } from '../../scripts/lib/oauth.mjs';
 
 export { AssessmentRun } from './run.js';
@@ -30,11 +31,17 @@ const err = (status, error) => json({ error }, status);
 const ID = /^[A-Za-z0-9_-]{24}$/;
 const ACCOUNT = /^[0-9a-f]{32}$/;
 const ZONE = /^[a-z0-9.-]{1,253}$/i;
+const REPORT_DAYS = 30;
 
-async function identity(request, env) {
+async function identity(request, env, ctx) {
   // Local `wrangler dev` only: DEV_EMAIL comes from .dev.vars, which is never deployed.
   if (env.DEV_EMAIL && String(env.PUBLIC_URL).startsWith('http://localhost:')) return env.DEV_EMAIL.toLowerCase();
-  if (!env.ACCESS_AUD || !env.ACCESS_TEAM_DOMAIN) return null;
+  if (!env.ACCESS_AUD && !env.ACCESS_TEAM_DOMAIN) {
+    // ctx.access is set by the runtime, and only when Access authenticated this request.
+    const who = ctx.access && await ctx.access.getIdentity();
+    return who && typeof who.email === 'string' && who.email.includes('@') ? who.email.trim().toLowerCase() : null;
+  }
+  // Both are needed to check the token; verifyAccessJwt refuses when one is missing.
   const p = await verifyAccessJwt(request.headers.get('Cf-Access-Jwt-Assertion'), { teamDomain: env.ACCESS_TEAM_DOMAIN, aud: env.ACCESS_AUD });
   return p ? p.email.trim().toLowerCase() : null;
 }
@@ -51,8 +58,9 @@ async function mcpFor(env, session) {
   return new McpClient({ token: await bearer(env, session), clientName: 'pq-readiness-worker' });
 }
 
-async function dcrClient(env) {
-  const redirectUri = env.PUBLIC_URL + '/auth/cloudflare/callback';
+const callbackUri = (env, url) => (env.PUBLIC_URL || url.origin) + '/auth/cloudflare/callback';
+
+async function dcrClient(env, redirectUri) {
   const cached = await env.KV.get('dcr:' + redirectUri, 'json');
   if (cached && cached.clientId) return cached;
   const c = await registerClient({ redirectUri, clientName: 'PQ readiness check' });
@@ -66,8 +74,9 @@ const listZones = (accountId) => `async () => { const out = []; for (let page = 
 async function handle(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
-  const email = await identity(request, env);
-  if (!email) return new Response('Forbidden: sign in through Cloudflare Access.', { status: 403, headers: SEC });
+  const email = await identity(request, env, ctx);
+  if (!email) return html(setupPage('access'), 403);
+  if (!(await sessionKeyOk(env))) return html(setupPage('key'), 503);
   const owner = await ownerKey(email);
 
   if (path === '/' && request.method === 'GET') return html(appPage({ email, error: url.searchParams.get('error') }));
@@ -75,7 +84,7 @@ async function handle(request, env, ctx) {
 
   // ----- Cloudflare sign-in (OAuth 2.1 with PKCE against mcp.cloudflare.com) -----
   if (path === '/auth/cloudflare/start') {
-    const client = await dcrClient(env);
+    const client = await dcrClient(env, callbackUri(env, url));
     const state = randomString(24);
     const { verifier, challenge } = await pkcePair();
     await env.KV.put('oauth:' + state, JSON.stringify({ verifier, email, clientId: client.clientId }), { expirationTtl: 600 });
@@ -88,7 +97,7 @@ async function handle(request, env, ctx) {
     if (url.searchParams.get('error')) return redirect('/?error=' + encodeURIComponent('Cloudflare sign-in was cancelled: ' + url.searchParams.get('error')));
     if (!pending || pending.email !== email) return html(messagePage('Sign-in expired', 'The sign-in link is no longer valid. Start the sign-in again.'), 400);
     try {
-      const t = await exchangeCode({ clientId: pending.clientId, redirectUri: env.PUBLIC_URL + '/auth/cloudflare/callback', code: url.searchParams.get('code'), verifier: pending.verifier });
+      const t = await exchangeCode({ clientId: pending.clientId, redirectUri: callbackUri(env, url), code: url.searchParams.get('code'), verifier: pending.verifier });
       const cookie = await createSession(env, email, { kind: 'oauth', clientId: pending.clientId, ...t });
       return redirect('/#scope', { 'set-cookie': cookie });
     } catch (e) {
@@ -156,6 +165,13 @@ async function handle(request, env, ctx) {
       const b = await request.json().catch(() => ({}));
       if (!ACCOUNT.test(b.accountId || '')) return err(400, 'Bad account ID.');
       const zones = Array.isArray(b.zones) ? b.zones.filter((z) => typeof z === 'string' && ZONE.test(z)).slice(0, 50) : [];
+      let evidence = null;
+      try {
+        const e = readEvidence({ originTests: String(b.originTests || ''), ipsecProofs: String(b.ipsecProofs || ''), originTestsComplete: b.originTestsComplete === true });
+        if (e.originTests.length || e.ipsecProofs.length || e.originTestsComplete) evidence = e;
+        if (String(b.originTests || '').trim() && !e.originTests.length) return err(400, 'The text contains no origin test. Paste the full output of scripts/origin-test.sh.');
+        if (String(b.ipsecProofs || '').trim() && !e.ipsecProofs.length) return err(400, 'Start each IPsec status with a line tunnel=<name of the tunnel>.');
+      } catch (e) { return err(400, e.message); }
       const id = randomString(18);
       let previousRunId = typeof b.previousRunId === 'string' && ID.test(b.previousRunId) ? b.previousRunId : null;
       if (!previousRunId) {
@@ -170,7 +186,7 @@ async function handle(request, env, ctx) {
         id, owner, email, token: await bearer(env, session), route: session.creds.kind === 'oauth' ? 'oauth' : 'token',
         accountId: b.accountId, zones, hours: 24, lang: b.lang === 'de' ? 'de' : 'en',
         customer: String(b.customer || '').slice(0, 80) || undefined, preparedBy: String(b.preparedBy || '').slice(0, 80) || undefined,
-        previousRunId,
+        previousRunId, evidence,
       };
       await env.RUNS.get(env.RUNS.idFromName(id)).start(job);
       return json({ id }, 202);
@@ -212,7 +228,22 @@ async function handle(request, env, ctx) {
   return html(messagePage('Not found', 'This page does not exist.'), 404);
 }
 
+// Age counts from the assessment, because a report rendered again gets a new upload date.
+async function deleteOldReports(env) {
+  const cutoff = Date.now() - REPORT_DAYS * 24 * 60 * 60 * 1000;
+  let cursor;
+  do {
+    const list = await env.REPORTS.list({ prefix: 'u/', include: ['customMetadata'], cursor });
+    const old = list.objects.filter((o) => (Date.parse(o.customMetadata && o.customMetadata.collectedAt) || o.uploaded.getTime()) < cutoff).map((o) => o.key);
+    if (old.length) await env.REPORTS.delete(old);
+    cursor = list.truncated ? list.cursor : undefined;
+  } while (cursor);
+}
+
 export default {
+  async scheduled(event, env) {
+    await deleteOldReports(env);
+  },
   async fetch(request, env, ctx) {
     try {
       return await handle(request, env, ctx);

@@ -4,11 +4,11 @@
 // passes `run(input)` (env.AI.run in the Worker, the Workers AI REST API in the CLI).
 
 export const MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
-export const PROMPT_VERSION = '2026-12-18';
+export const PROMPT_VERSION = '2026-12-22b';
 const SEED = 1214;
 const LABELS = {
-  en: { 'Ready': 'ready', 'Mostly ready': 'mostly ready', 'Partly ready': 'partly ready', 'Not ready': 'not ready' },
-  de: { 'Ready': 'bereit', 'Mostly ready': 'weitgehend bereit', 'Partly ready': 'teilweise bereit', 'Not ready': 'nicht bereit' },
+  en: { 'Ready': 'ready', 'Mostly ready': 'mostly ready', 'Partly ready': 'partly ready', 'Not ready': 'not ready', 'Not fully verified': 'not fully verified' },
+  de: { 'Ready': 'bereit', 'Mostly ready': 'weitgehend bereit', 'Partly ready': 'teilweise bereit', 'Not ready': 'nicht bereit', 'Not fully verified': 'nicht vollständig belegt' },
 };
 
 export function systemPrompt(promptMd, lang) {
@@ -21,11 +21,13 @@ export function systemPrompt(promptMd, lang) {
 export function narrationInput(R) {
   const f = R.facts || {};
   const area = (a) => ({ area: a.name || a.id, status: a.status, stat: a.stat });
-  const main = (R.findings || []).filter((x) => x.status === 'Red' || x.status === 'Amber');
+  const of = (s) => (R.findings || []).filter((x) => x.status === s);
+  const main = [...of('Red'), ...of('Amber'), ...of('Unverified')];
   return {
     customer: R.meta.customer,
     score: f.score,
     label: LABELS[R.meta.lang === 'de' ? 'de' : 'en'][f.label] || f.label,
+    ...(typeof f.verifiedCount === 'number' ? { areasWithEvidence: f.verifiedCount, areasScored: f.scoredCount } : {}),
     zones: R.meta.zoneCount,
     windowHours: R.meta.windowHours,
     visitorPostQuantumShare: f.overallVisitorPq,
@@ -41,6 +43,8 @@ export function narrationInput(R) {
       resolvedFindings: R.delta.resolved,
       stillOpenFindings: R.delta.stillOpen,
       newFindings: R.delta.newFindings,
+      causesOfDrop: R.delta.scoreDelta < 0 ? R.delta.causes || [] : [],
+      rulesChanged: !!R.delta.rulesChanged,
     } : {}),
     templateSummary: R.templateSummary || R.summary,
   };
@@ -80,7 +84,11 @@ export function lintSummary(text, R, input = narrationInput(R)) {
   if (input.label && !s.toLowerCase().includes(String(input.label).toLowerCase())) p.push(`does not give the label "${input.label}"`);
   if (input.customer && !s.includes(input.customer)) p.push('does not name the customer');
   if (/\b(RSA|ECC|elliptic|elliptische)\b[^.]*\b(broken|gebrochen|geknackt)\b/i.test(s)) p.push('says a classical algorithm is broken');
-  if (/\b(guarantee|garantier|compliant|compliance|konform|fully protected|vollständig geschützt|quantum[- ]proof)/i.test(s)) p.push('promises compliance or protection');
+  if (/\b(guarantee|garantier|compliant|compliance|konform|fully protected|vollständig geschützt|quantum[- ]proof)/i.test(s.replace(/compliance (mode|requirement)|Compliance-(Modus|Anforderung)/gi, ''))) p.push('promises compliance or protection');
+  const missing = (input.causesOfDrop || []).slice(0, 3).filter((id) => !new RegExp(`\\b${id}\\b`).test(s));
+  if (missing.length) p.push(`does not name the findings behind the lower score: ${missing.join(', ')}`);
+  if (input.rulesChanged && !/\b(rules?|Regeln?|Regelversion)\b/i.test(s)) p.push('does not say that the earlier report used other rules');
+  if (input.areasWithEvidence < input.areasScored && !/evidence|Beleg|belegt/i.test(s)) p.push('does not say that evidence is missing for some areas');
   const known = new Set(numbers(JSON.stringify(input)).concat(numbers(JSON.stringify(R))));
   const unknown = numbers(s).filter((x) => !known.has(x));
   if (unknown.length) p.push('uses numbers that are not in the report: ' + [...new Set(unknown)].join(', '));

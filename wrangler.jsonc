@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pq-readiness",
+  "main": "worker/src/index.js",
+  "compatibility_date": "2026-11-01",
+  // The Worker refuses every request until Cloudflare Access protects it (see README).
+  "workers_dev": true,
+  "preview_urls": false,
+  // Variables set in the dashboard survive a deploy.
+  "keep_vars": true,
+  "ai": { "binding": "AI", "remote": true },
+  // Placeholder ID. The Deploy to Cloudflare button replaces it; for a manual deploy, remove "id" and Wrangler creates the namespace.
+  "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "pq-readiness-reports" }],
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "AssessmentRun" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AssessmentRun"] }],
+  // Daily: deletes reports older than 30 days.
+  "triggers": { "crons": ["17 3 * * *"] },
+  // The Worker bundles the same collector, stylesheet, rule catalogue and prompt as the CLI, as text.
+  "rules": [{ "type": "Text", "globs": ["**/*.md", "**/*.css", "**/scripts/collect.js"], "fallthrough": true }],
+  "observability": { "enabled": true }
+  // Secret: SESSION_KEY (32 random bytes, base64), set with `npx wrangler secret put SESSION_KEY`.
+  // Optional vars: PUBLIC_URL pins the origin used for the sign-in callback (default: the request origin).
+  // ACCESS_TEAM_DOMAIN and ACCESS_AUD pin the Worker to one Access app (default: any Access app in front of it).
+}

@@ -5,33 +5,34 @@
   "accountName": "Example AG Production",
   "plan": "Enterprise, Free",
   "zoneCount": 4,
-  "collectedAt": "2026-12-17T18:38:34.357Z",
-  "preparedBy": "Example Partner GmbH",
+  "collectedAt": "2026-12-22T10:13:30.379Z",
+  "preparedBy": "Example Partner",
   "windowHours": 24,
   "nextReview": "2027-01-18",
-  "rulesVersion": "2026-12-17",
+  "rulesVersion": "2026-12-22",
   "accountId": "00000000000000000000000000000000"
  },
- "summary": "Example AG scores 67 of 100 and is mostly ready for post-quantum encryption. Every zone supports TLS 1.3 and Encrypted Client Hello, and no zone accepts TLS 1.0 or 1.1. The most important gap is that Automatic key exchange is off on example.org, example.io and example.com, all three Enterprise zones. The first action this week is to turn on Automatic key exchange on example.org, example.io and example.com.",
- "summarySource": "ai",
+ "summary": "Example AG scores 63 of 100, and its readiness for post-quantum encryption is not fully verified. Evidence is missing for 2 of the 4 scored areas, so the score can be anywhere from 38 to 88. Every tested hostname offers X25519MLKEM768, and 65 to 93% of TLS requests per zone used it in the last 24 hours. No action is due this week.",
+ "summarySource": "template",
  "areas": [
   {
    "id": 1,
    "status": "Green",
-   "stat": "68 to 91% post-quantum per zone",
-   "why": "Every zone supports TLS 1.3. In the last 24 hours, 72.7% of TLS requests on example.org, 68.3% of TLS requests on example.io and 91.3% of TLS requests on example.com used X25519MLKEM768. Radar found post-quantum support on all 14 hostnames it tested."
+   "stat": "65 to 93% post-quantum per zone",
+   "why": "Every zone supports TLS 1.3. In the last 24 hours, 90.6% of TLS requests on example.org, 64.9% of TLS requests on example.io and 92.6% of TLS requests on example.com used X25519MLKEM768. Radar found post-quantum support on all 12 hostnames it tested."
   },
   {
    "id": 2,
    "status": "Info",
-   "stat": "54 certificates to reissue by 15 Jan",
-   "why": "The zones have no uploaded or Keyless certificates. Cloudflare plans to reissue the 54 managed ECDSAWithSHA256 certificates on P-384 by 15 Jan 2027."
+   "stat": "48 certificates to reissue by 15 Jan",
+   "why": "The zones have no uploaded or Keyless certificates. Cloudflare plans to reissue the 48 managed ECDSAWithSHA256 certificates on P-384 by 15 Jan 2027."
   },
   {
    "id": 3,
    "status": "Amber",
-   "stat": "Automatic key exchange off on 3 zones",
-   "why": "Automatic key exchange is off on the three Enterprise zones. Outbound calls from 11 Worker hostnames follow this setting. All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products."
+   "openChecks": 1,
+   "stat": "1 Worker destination without post-quantum",
+   "why": "All proxied hostnames go to Cloudflare Tunnel, Workers or other Cloudflare products. Workers call 1 outside host that doesn't support X25519MLKEM768. No measured connection to an origin used X25519MLKEM768."
   },
   {
    "id": 4,
@@ -41,15 +42,21 @@
   },
   {
    "id": 5,
-   "status": "Amber",
+   "status": "Unverified",
+   "points": 5,
+   "maxPoints": 10,
+   "openChecks": 1,
    "stat": "MASQUE everywhere, 2 IPsec tunnels to check",
-   "why": "The tunnel runs cloudflared 2026.10.3. Every device profile uses MASQUE. The branch devices behind 2 IPsec tunnels still need a check."
+   "why": "The tunnel runs cloudflared 2026.10.3. Every device profile uses MASQUE. Nothing shows the key agreement of 2 IPsec tunnels."
   },
   {
    "id": 6,
-   "status": "Info",
-   "stat": "Logpush jobs not readable",
-   "why": "The Logpush jobs couldn't be read, so the key exchange fields weren't checked. No rule uses the key exchange field yet."
+   "status": "Unverified",
+   "points": 5,
+   "maxPoints": 10,
+   "openChecks": 1,
+   "stat": "Logpush fields not verified",
+   "why": "The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access. No rule uses the key exchange field yet."
   },
   {
    "id": 7,
@@ -60,10 +67,10 @@
  ],
  "inPlace": [
   "Every zone supports TLS 1.3 and Encrypted Client Hello.",
-  "No zone accepts TLS 1.0 or 1.1. On example.io and example.com, TLS 1.2 offers only ECDHE ciphers and no static RSA.",
+  "No zone accepts TLS 1.0 or 1.1.",
   "The zones have no uploaded or Keyless certificates, so the 2027 browser deadlines need no work there.",
-  "No zone requires post-quantum key agreement to origins, so no origin can fail with error 525.",
-  "The tunnel `tunnel-prod` runs cloudflared 2026.10.3 with 8 connections. This version uses post-quantum key agreement by default.",
+  "Automatic key exchange is on for example.org, where the scan has no public origin to test.",
+  "The tunnel `office-tunnel` runs cloudflared 2026.10.3 with 8 connections. This version uses post-quantum key agreement by default.",
   "Every device profile uses MASQUE, the post-quantum tunnel protocol of the Cloudflare One Client.",
   "Gateway TLS decryption is on and uses post-quantum key agreement on TLS 1.3. FIPS mode would keep it."
  ],
@@ -73,16 +80,16 @@
    "status": "Info",
    "evidence": "Measured",
    "zones": [
-    "example.io",
-    "example.com"
+    "example.io"
    ],
-   "finding": "In the last 24 hours, example.io received 5 TLS 1.2 requests and legacy.example.com received 29 TLS 1.2 requests.",
-   "why": "These clients can't use post-quantum key agreement. They would also fail if the minimum TLS version moved to 1.3.",
-   "fix": "Find the clients by their user agent and update them before you raise the minimum TLS version.",
+   "finding": "In the last 24 hours, example.io received 4 TLS 1.2 requests. Cloudflare blocked or challenged 3 of 4 requests.",
+   "why": "Clients on TLS 1.2 or older can't use post-quantum key agreement. They would also fail if the minimum TLS version moved to 1.3.",
+   "fix": "Find the client behind the remaining request by its user agent and update it.",
    "owner": "customer",
    "service": "Visibility setup",
    "sources": [
-    "S10"
+    "S10",
+    "S28"
    ]
   },
   {
@@ -90,15 +97,35 @@
    "status": "Info",
    "evidence": "Measured",
    "zones": [
+    "example.org",
+    "example.io",
     "example.com"
    ],
-   "finding": "25 requests used X25519Kyber768Draft00, the draft version of the post-quantum group.",
-   "why": "These clients run old software. The standard group is X25519MLKEM768.",
-   "fix": "Update the clients.",
+   "finding": "18 requests used X25519Kyber768Draft00, the draft version of the post-quantum group. Cloudflare blocked or challenged 14 of 18 requests, and 4 more came from bots.",
+   "why": "Software that sends this group is old. The standard group is X25519MLKEM768.",
+   "fix": "No client needs an update.",
    "owner": "customer",
    "service": "None",
    "sources": [
-    "S21"
+    "S21",
+    "S28"
+   ]
+  },
+  {
+   "id": "V6",
+   "status": "Info",
+   "evidence": "Configured",
+   "zones": [
+    "example.net"
+   ],
+   "finding": "example.net uses Cloudflare's default cipher list, which includes suites with static RSA key exchange for TLS 1.2.",
+   "why": "Static RSA key exchange has no forward secrecy. It affects only clients on TLS 1.2 and doesn't change TLS 1.3 key agreement.",
+   "fix": "Set the cipher suites to Modern or Compatible, which needs Advanced Certificate Manager. Where no client needs TLS 1.2, a minimum TLS version of 1.3 has the same effect.",
+   "owner": "customer",
+   "service": "Edge certificate migration",
+   "sources": [
+    "S18",
+    "S27"
    ]
   },
   {
@@ -127,7 +154,7 @@
     "example.io",
     "example.com"
    ],
-   "finding": "54 active managed certificates use ECDSAWithSHA256, 8 on example.org, 1 on example.io and 45 on example.com. This signature points to a P-256 issuing CA.",
+   "finding": "48 active managed certificates use ECDSAWithSHA256, 6 on example.org, 1 on example.io and 41 on example.com. This signature points to a P-256 issuing CA.",
    "why": "Windows distrusts P-256 CA certificates from 23 Feb 2027, and Chrome, Apple and Edge from 15 Mar 2027. Cloudflare plans to reissue managed certificates on P-384 by 15 Jan 2027.",
    "fix": "No action now. After 15 Jan 2027, rerun the assessment and confirm that only ECDSAWithSHA384 and RSA certificates remain.",
    "confirm": "A chain test shows the key type of the issuing CA.",
@@ -140,15 +167,13 @@
   {
    "id": "C6",
    "status": "Info",
-   "evidence": "Inferred",
+   "evidence": "Configured",
    "zones": [
-    "example.org",
     "example.com"
    ],
-   "finding": "The zones issue 2 active mTLS client certificates. Both zones use SHA256WithRSA.",
-   "why": "Client certificates are classical today. BSI TR-02102-1 recommends at least 3000 bits for RSA in new systems.",
-   "fix": "At the next rotation, issue the client certificates with ECDSA P-384 from your own CSR.",
-   "confirm": "The API shows the signature, not the key size. Read the key size from one certificate.",
+   "finding": "example.com has 1 active mTLS client certificate. The client keys are ECDSA P-256 (1).",
+   "why": "Client certificates are classical today. They prove who the client is and don't change the key agreement.",
+   "fix": "Add the client certificates to the crypto inventory. No change is needed now.",
    "owner": "customer",
    "service": "Edge certificate migration",
    "sources": [
@@ -156,37 +181,22 @@
    ]
   },
   {
-   "id": "O1",
-   "status": "Info",
-   "evidence": "Configured",
-   "zones": [
-    "example.org"
-   ],
-   "finding": "example.org uses the encryption mode Full instead of Full (strict). The zone has no direct origin.",
-   "why": "Full doesn't check the origin certificate. This has no effect today, but a new external origin would inherit the mode.",
-   "fix": "Switch to Full (strict) before you add an external origin.",
-   "owner": "customer",
-   "service": "Origin PQ upgrade",
-   "sources": [
-    "S17"
-   ]
-  },
-  {
    "id": "O2",
-   "status": "Amber",
-   "evidence": "Configured",
+   "status": "Unverified",
+   "evidence": "Not measured",
    "zones": [
-    "example.org",
     "example.io",
     "example.com"
    ],
-   "finding": "Automatic key exchange is off on example.org, example.io and example.com. All three are Enterprise zones.",
-   "why": "With the setting off, Cloudflare doesn't scan the origins for post-quantum support. On Enterprise zones without a saved preference, Cloudflare then offers origins only classical key agreement. Worker `fetch()` calls follow the same setting.",
-   "fix": "Turn on Automatic key exchange in each zone under SSL/TLS, Overview, Configure. Cloudflare first tries a new preference on 1% of traffic and rolls it back if errors appear.",
+   "finding": "Automatic key exchange is on for example.io and example.com, but no measured connection to an origin there used X25519MLKEM768. example.io and example.com have no public origin that the scan can test.",
+   "why": "The setting alone proves nothing. The scan skips Tunnel, Workers and private addresses, and the API doesn't show its result. Until Cloudflare saves a preference, an Enterprise zone offers origins only classical groups, also for Worker `fetch()` calls.",
+   "fix": "Keep the setting on where the zone has public origins, the first scan can take several weeks. Where the scan can't reach a target, test every target and then select the compliance requirement Post-quantum hybrid.",
+   "confirm": "A request to an origin that shows `X25519MLKEM768` in `OriginTLSKeyExchangeGroup` confirms it.",
    "owner": "customer",
    "service": "Origin PQ upgrade",
    "sources": [
-    "S3"
+    "S3",
+    "S10"
    ]
   },
   {
@@ -194,9 +204,10 @@
    "status": "Info",
    "evidence": "Measured",
    "zones": [
+    "example.org",
     "example.com"
    ],
-   "finding": "39,145 origin requests show the key exchange group `NONE`. All of them went to Tunnel, Worker or Cloudflare product hostnames. The other origin requests show `UNK`.",
+   "finding": "96,835 origin requests show the key exchange group `NONE`. All of them went to Tunnel, Worker or Cloudflare product hostnames. The other origin requests show `UNK`.",
    "why": "`NONE` means static RSA or no TLS. Requests to these hostnames don't open a TLS connection from the zone to an origin, so `NONE` is expected. No direct origin is affected.",
    "fix": "No action needed.",
    "owner": "none",
@@ -206,21 +217,37 @@
    ]
   },
   {
-   "id": "O6",
-   "status": "Amber",
+   "id": "O4",
+   "status": "Info",
    "evidence": "Configured",
    "zones": [
-    "example.org",
-    "example.io",
-    "example.com"
+    "example.org"
    ],
-   "finding": "11 hostnames point to Workers through `100::` records, 2 on example.org, 1 on example.io and 8 on example.com. The API doesn't show which outside services these Workers call.",
-   "why": "Automatic key exchange doesn't scan these paths, or scans them with a different SNI. Worker `fetch()` calls follow the zone setting in O2.",
-   "fix": "List each pool endpoint, override target and outside API that the Workers call, and run the origin test against each one.",
+   "finding": "example.org requires post-quantum key agreement to origins (compliance mode `pqh`). The assessment found no target there.",
+   "why": "Cloudflare offers origins only hybrid groups on TLS 1.3.",
+   "fix": "No action needed. Test every new origin before you add it.",
    "owner": "customer",
    "service": "Origin PQ upgrade",
    "sources": [
-    "S3"
+    "S3",
+    "S4"
+   ]
+  },
+  {
+   "id": "O6",
+   "status": "Amber",
+   "evidence": "Measured",
+   "zones": [
+    "example.com"
+   ],
+   "finding": "Workers call legacy.partner.example, and this host doesn't support X25519MLKEM768.",
+   "why": "These calls get only classical key agreement. With `pqh`, a call to such a host can fail with error 525.",
+   "fix": "Ask the operator of each host for TLS 1.3 with X25519MLKEM768, then test again.",
+   "owner": "customer",
+   "service": "Origin PQ upgrade",
+   "sources": [
+    "S3",
+    "S11"
    ]
   },
   {
@@ -228,7 +255,7 @@
    "status": "Info",
    "evidence": "Configured",
    "finding": "Authenticated Origin Pulls is off on every zone.",
-   "why": "All origins are Tunnel or Cloudflare products, so it isn't needed today.",
+   "why": "All origins are or Cloudflare products, so it isn't needed today.",
    "fix": "No action needed.",
    "owner": "customer",
    "service": "Crypto inventory and PQ roadmap",
@@ -240,22 +267,23 @@
    "id": "Z1",
    "status": "Green",
    "evidence": "Configured",
-   "finding": "The tunnel `tunnel-prod` is healthy, with 8 connections on cloudflared 2026.10.3.",
+   "finding": "The tunnel `office-tunnel` is healthy, with 8 connections on cloudflared 2026.10.3.",
    "why": "This version uses post-quantum key agreement by default over QUIC and HTTP/2, and falls back to classical key agreement if needed.",
-   "fix": "Add `--post-quantum` if you want to remove the classical fallback.",
+   "fix": "Upgrade to cloudflared 2026.12.2 or later and add `--pq` (or `--post-quantum`) to turn on ML-DSA-44 certificates in beta and remove the classical fallback.",
    "owner": "customer",
    "service": "Cloudflare One hardening",
    "sources": [
-    "S5"
+    "S5",
+    "S26"
    ]
   },
   {
    "id": "Z3",
-   "status": "Amber",
-   "evidence": "Configured",
-   "finding": "The IPsec tunnels branch-1 and branch-2 connect to devices that aren't Cloudflare One Appliances. The API doesn't show which key agreement IKE uses.",
+   "status": "Unverified",
+   "evidence": "Not measured",
+   "finding": "Nothing shows which key agreement the IPsec tunnels branch-1 and branch-2 use. The API doesn't return it.",
    "why": "IPsec uses ML-KEM only when the branch device and its firmware support it.",
-   "fix": "Compare each device model and firmware with Cloudflare's list of tested vendors. Then check the IPsec logs for ML-KEM.",
+   "fix": "Compare each device with Cloudflare's list of tested vendors. Then copy the status of the established IKE tunnel from the device and add it to the next assessment. It has to name ML-KEM-768 or ML-KEM-1024.",
    "owner": "customer",
    "service": "Cloudflare One hardening",
    "sources": [
@@ -274,6 +302,25 @@
    "service": "None",
    "sources": [
     "S7"
+   ]
+  },
+  {
+   "id": "L1u",
+   "status": "Unverified",
+   "evidence": "Not measured",
+   "zones": [
+    "example.org",
+    "example.io",
+    "example.com"
+   ],
+   "finding": "The Logpush jobs of example.org, example.io and example.com couldn't be checked with read access.",
+   "why": "Cloudflare shows Logpush jobs only to access that may also change them. This assessment stays read-only and doesn't ask for that.",
+   "fix": "Open Logpush in the dashboard and check that each HTTP requests job sends `ClientTLSKeyExchangeGroup` and `OriginTLSKeyExchangeGroup`.",
+   "owner": "customer",
+   "service": "Visibility setup",
+   "sources": [
+    "S10",
+    "S25"
    ]
   },
   {
@@ -309,29 +356,34 @@
   }
  ],
  "actions": {
-  "week": [
-   {
-    "text": "Turn on Automatic key exchange on example.org, example.io and example.com.",
-    "refs": [
-     "O2"
-    ]
-   }
-  ],
+  "week": [],
   "quarter": [
    {
-    "text": "List the outside APIs that the Workers call, and run the origin test against them.",
+    "text": "Ask the operators of legacy.partner.example for X25519MLKEM768.",
     "refs": [
      "O6"
     ]
    },
    {
-    "text": "Confirm that the devices behind branch-1 and branch-2 negotiate ML-KEM.",
+    "text": "Confirm that Cloudflare uses X25519MLKEM768 to the origins of example.io and example.com.",
+    "refs": [
+     "O2"
+    ]
+   },
+   {
+    "text": "Collect the IKE status of branch-1 and branch-2 and check that it shows ML-KEM.",
     "refs": [
      "Z3"
     ]
    },
    {
-    "text": "Find and update the clients that still use TLS 1.2 on example.io and example.com.",
+    "text": "Check in the dashboard that the Logpush jobs send both key exchange fields.",
+    "refs": [
+     "L1u"
+    ]
+   },
+   {
+    "text": "Find and update the clients behind 1 request with TLS 1.2 or older on example.io.",
     "refs": [
      "V3"
     ]
@@ -343,13 +395,7 @@
     ]
    },
    {
-    "text": "Switch example.org to Full (strict).",
-    "refs": [
-     "O1"
-    ]
-   },
-   {
-    "text": "Add `--post-quantum` to the tunnels if you want no classical fallback.",
+    "text": "Add `--pq` on cloudflared 2026.12.2+ to test ML-DSA-44 certificates in beta and remove the classical fallback.",
     "refs": [
      "Z1"
     ]
@@ -357,13 +403,7 @@
   ],
   "programme": [
    {
-    "text": "Issue the mTLS client certificates with ECDSA P-384 at the next rotation.",
-    "refs": [
-     "C6"
-    ]
-   },
-   {
-    "text": "Move the tunnel connections to post-quantum certificates once Cloudflare ships them. Cloudflare plans them behind a flag in Jan 2027 and as the default in Feb 2027."
+    "text": "Roll out post-quantum ML-DSA-44 certificates across all tunnel replicas on cloudflared 2026.12.2 or later once out of beta. Cloudflare plans them as the default in Feb 2027."
    },
    {
     "text": "Check the systems outside Cloudflare, starting with the identity providers, the internal PKI and the TLS stack of each origin service. Start a crypto inventory."
@@ -372,7 +412,7 @@
  },
  "timeline": [
   {
-   "date": "2026-12-17",
+   "date": "2026-12-22",
    "label": "Data collected"
   },
   {
@@ -394,17 +434,15 @@
   }
  ],
  "coverage": [
-  "Custom hostnames weren't checked. The API refused the read on every zone, either because Cloudflare for SaaS isn't in use or because the access lacks permission.",
-  "No origin test ran, because the zones have no direct origins.",
+  "No origin test was supplied, and the zones have no direct origins.",
   "Origin CA certificates (check A3) weren't checked, because zone permissions can't read them.",
-  "Logpush jobs weren't readable on any zone. Reading them needs Logs Write in a token, or the Super Administrator, Administrator or Log Share role. Ask the customer for the field list of their `http_requests` jobs.",
   "The analytics cover 24 hours. example.net had no measured TLS traffic in that window.",
   "The certificate signature only suggests the key type of the issuing CA (C2)."
  ],
  "method": [
-  "The customer signed in with Cloudflare and granted read scopes only.",
-  "The collector `scripts/collect.js`, version 2026-12-17b, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 128 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-17.",
-  "Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 14 busiest proxied hostnames."
+  "A partner engineer ran the collector through the Cloudflare API MCP server.",
+  "The collector `scripts/collect.js`, version 2026-12-22d, ran 2 times through the Cloudflare API MCP server and read 4 zones plus the account. It made 129 successful reads. The API denied 8 reads, found nothing for 15 and refused 1 as not available on the plan. The rules version is 2026-12-22.",
+  "Visitor and origin key exchange groups come from the GraphQL dataset `httpRequestsAdaptiveGroups` for 24 hours. The Radar test `post_quantum/tls/support` checked the 12 busiest proxied hostnames."
  ],
  "methodSources": [
   "S11"
@@ -412,18 +450,18 @@
  "zones": [
   {
    "name": "example.org",
-   "visitorPqShare": 72.7,
-   "visitorTlsRequests": 2129,
+   "visitorPqShare": 90.6,
+   "visitorTlsRequests": 406,
    "facts": {
     "Plan": "Enterprise",
-    "Encryption mode": "Full",
+    "Encryption mode": "Full (strict)",
     "Minimum TLS / TLS 1.3 / ECH": "1.3 / on / on",
-    "TLS 1.2 ciphers": "Cloudflare default",
-    "Automatic key exchange": "off",
-    "Compliance mode": "none",
-    "Certificates (active)": "Google 8 ECDSAWithSHA256, 0 ECDSAWithSHA384, 8 RSA",
-    "Proxied web records": "3 Cloudflare product, 2 Worker",
-    "Origin groups (24 h)": "UNK",
+    "TLS 1.2 ciphers": "Cloudflare default, incl. static RSA",
+    "Automatic key exchange": "on",
+    "Compliance mode": "pqh",
+    "Certificates (active)": "Google 6 ECDSAWithSHA256, 1 ECDSAWithSHA384, 7 RSA",
+    "Proxied web records": "2 Cloudflare product, 1 Worker",
+    "Origin groups (24 h)": "UNK, NONE",
     "Logpush TLS fields": "not readable",
     "DNSSEC": "off",
     "HSTS": "off"
@@ -431,14 +469,14 @@
   },
   {
    "name": "example.io",
-   "visitorPqShare": 68.3,
-   "visitorTlsRequests": 41,
+   "visitorPqShare": 64.9,
+   "visitorTlsRequests": 148,
    "facts": {
     "Plan": "Enterprise",
     "Encryption mode": "Full (strict), set automatically",
     "Minimum TLS / TLS 1.3 / ECH": "1.2 / on / on",
     "TLS 1.2 ciphers": "6 ECDHE",
-    "Automatic key exchange": "off",
+    "Automatic key exchange": "on",
     "Compliance mode": "none",
     "Certificates (active)": "Lets_encrypt 1 ECDSAWithSHA256, 1 ECDSAWithSHA384, 2 RSA",
     "Proxied web records": "1 Worker",
@@ -450,18 +488,18 @@
   },
   {
    "name": "example.com",
-   "visitorPqShare": 91.3,
-   "visitorTlsRequests": 86736,
+   "visitorPqShare": 92.6,
+   "visitorTlsRequests": 87083,
    "facts": {
     "Plan": "Enterprise",
     "Encryption mode": "Full (strict), set automatically",
     "Minimum TLS / TLS 1.3 / ECH": "1.2 / on with 0-RTT / on",
     "TLS 1.2 ciphers": "6 ECDHE",
-    "Automatic key exchange": "off",
+    "Automatic key exchange": "on",
     "Compliance mode": "none",
-    "Certificates (active)": "Google 45 ECDSAWithSHA256, 0 ECDSAWithSHA384, 45 RSA",
-    "Proxied web records": "25 Tunnel, 3 Cloudflare product, 8 Worker",
-    "Origin groups (24 h)": "UNK, NONE",
+    "Certificates (active)": "Google 41 ECDSAWithSHA256, 4 ECDSAWithSHA384, 45 RSA",
+    "Proxied web records": "27 Tunnel, 3 Cloudflare product, 7 Worker",
+    "Origin groups (24 h)": "NONE, UNK",
     "Logpush TLS fields": "not readable",
     "DNSSEC": "ECDSAP256SHA256",
     "HSTS": "1 day"
@@ -473,7 +511,7 @@
     "Plan": "Free",
     "Encryption mode": "Full",
     "Minimum TLS / TLS 1.3 / ECH": "1.2 / on / on",
-    "TLS 1.2 ciphers": "Cloudflare default",
+    "TLS 1.2 ciphers": "Cloudflare default, incl. static RSA",
     "Automatic key exchange": "off",
     "Compliance mode": "none",
     "Certificates (active)": "Lets_encrypt 0 ECDSAWithSHA256, 1 ECDSAWithSHA384, 0 RSA",
@@ -486,18 +524,26 @@
   }
  ],
  "facts": {
-  "score": 67,
-  "label": "Mostly ready",
-  "scoredCount": 3,
-  "infoCount": 4,
-  "overallVisitorPq": 90.8
+  "score": 63,
+  "label": "Not fully verified",
+  "minScore": 38,
+  "maxScore": 88,
+  "scoredCount": 4,
+  "verifiedCount": 2,
+  "unverifiedCount": 2,
+  "infoCount": 3,
+  "overallVisitorPq": 92.5,
+  "directOrigins": {
+   "total": 0,
+   "withEvidence": 0
+  }
  },
- "templateSummary": "Example AG scores 67 of 100 and is mostly ready for post-quantum encryption. Every tested hostname offers X25519MLKEM768, and 68 to 91% of TLS requests per zone used it in the last 24 hours. Automatic key exchange is off on example.org, example.io and example.com. Turning it on is the first step.",
- "narration": {
-  "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
-  "promptVersion": "2026-12-17",
-  "seed": 1214,
-  "inputHash": "d327469e32fa2b6f9c04d51f3284b27aaafe8c4209e8535318ebe6613b7ab576",
-  "attempts": 1
- }
+ "history": [
+  {
+   "date": "2026-12-22T10:13:30.379Z",
+   "score": 63,
+   "label": "Not fully verified",
+   "runNumber": 1
+  }
+ ]
 }

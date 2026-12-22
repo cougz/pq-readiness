@@ -6,7 +6,9 @@
 //   node scripts/assess.mjs login                          sign in with Cloudflare (read scopes only)
 //   node scripts/assess.mjs accounts                       list the accounts the sign-in can read
 //   node scripts/assess.mjs collect <dir> --account <id> [--zones a.com,b.com] [--hours 24]
-//   node scripts/assess.mjs evaluate <dir> [--lang en|de] [--customer "Example AG"] [--prepared-by "Partner GmbH"]
+//   node scripts/assess.mjs evaluate <dir> [--lang en|de] [--customer "Example AG"] [--prepared-by "Partner GmbH"] [--tests-complete]
+//       reads origin-*.txt (output of scripts/origin-test.sh) and ipsec-<tunnel>.txt (IKE status of the device) from <dir>.
+//       --tests-complete states that the origin tests cover every target, also those that Workers and load balancers reach
 //   node scripts/assess.mjs narrate <dir>                  optional AI summary (Workers AI, see SKILL.md)
 //   node scripts/assess.mjs run <dir> --account <id> [...] collect, evaluate, narrate if configured, render
 //
@@ -122,11 +124,11 @@ async function main() {
   if (!dir) die('Usage: see the header of scripts/assess.mjs');
   if (cmd === 'collect') return collect(dir);
   const pipeline = await import('./lib/pipeline-node.mjs');
-  if (cmd === 'evaluate') return pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev') });
+  if (cmd === 'evaluate') return pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev'), originTestsComplete: argv.includes('--tests-complete') });
   if (cmd === 'narrate') return pipeline.narrateDir(dir);
   if (cmd === 'run') {
     await collect(dir);
-    await pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev') });
+    await pipeline.evaluateDir(dir, { lang: opt('lang'), customer: opt('customer'), preparedBy: opt('prepared-by'), accessRoute: opt('route'), prev: opt('prev'), originTestsComplete: argv.includes('--tests-complete') });
     if (process.env.WORKERS_AI_ACCOUNT_ID) await pipeline.narrateDir(dir);
     return pipeline.renderDir(dir, { pdf: argv.includes('--pdf'), png: argv.includes('--png') });
   }
