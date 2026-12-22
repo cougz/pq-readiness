@@ -32,16 +32,17 @@ The `login` command opens the Cloudflare sign-in and requests read scopes only. 
 
 The button copies this repository to your GitHub or GitLab account, creates the KV namespace and the R2 bucket, and deploys the Worker to your `workers.dev` subdomain. Your account needs R2 and Zero Trust turned on.
 
-1. Select the button. When the setup page asks for `SESSION_KEY`, paste a new value from this command.
+1. Select the button and connect your GitHub or GitLab account. If the dashboard then shows a general import page, select the button again.
+2. Fill in the setup page.
+   - **Project name.** Names the Worker and the new Git repository, so choose a name that you don't use yet.
+   - **KV namespace and R2 bucket.** Choose **Create new** for both.
+   - **`SESSION_KEY`.** Paste a new value from `openssl rand -base64 32`.
+   - **Protect with Cloudflare Access.** Turn it on, change the scope from **Previews only** to **All traffic**, and add a policy for the people who may sign in.
+3. Select **Deploy**, wait for the build, then open the Worker URL and sign in.
 
-   ```bash
-   openssl rand -base64 32
-   ```
+Without Access on all traffic, the Worker refuses every request. You can turn it on later on the **Access** tab of the Worker. See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker). The Worker deletes reports after 30 days.
 
-2. After the deploy, open the Worker in the dashboard, select the **Access** tab, then **Protect this Worker behind Access**. Choose **All traffic** and who may sign in. See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker).
-3. Open the Worker URL and sign in.
-
-The Worker refuses every request until step 2 is done. It deletes reports after 30 days.
+If the setup page says that your GitHub authorization has expired, follow Cloudflare's steps to [reinstall the GitHub app](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/#reinstall-the-cloudflare-github-app). Other Workers and Pages projects may use the same app, so check their Git connections afterwards.
 
 ### Deploy with Wrangler
 
@@ -54,7 +55,7 @@ The Worker refuses every request until step 2 is done. It deletes reports after 
    openssl rand -base64 32 | tr -d '\n' | npx wrangler secret put SESSION_KEY
    ```
 
-4. Turn on Access as in step 2 above. To protect a single hostname from the command line instead, use the `cf` CLI.
+4. Turn on Access for all traffic on the **Access** tab of the Worker. To protect a single hostname from the command line instead, use the `cf` CLI.
 
    ```bash
    node worker/setup-access.mjs --account <account-id> --host <hostname> --domains example.com --idps onetimepin
