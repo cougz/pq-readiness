@@ -1,5 +1,6 @@
-// Cloudflare Access token check. Access protects the hostname at the edge; the Worker verifies the token
-// again (signature, issuer, audience, expiry) and fails closed when the configuration is missing.
+// Cloudflare Access token check, used when ACCESS_TEAM_DOMAIN and ACCESS_AUD pin the Worker to one Access app.
+// Access protects the hostname at the edge; the Worker verifies the token again (signature, issuer, audience,
+// expiry) and fails closed when one of the two is missing.
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const JWKS_TTL_MS = 10 * 60 * 1000;

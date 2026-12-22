@@ -1,21 +1,17 @@
-// Creates or updates the Cloudflare Access app in front of your Worker hostname and writes its
-// team domain and AUD into wrangler.jsonc. Idempotent. Uses the Cloudflare CLI (`cf auth login`), whose
+// Creates or updates the Cloudflare Access app in front of your Worker hostname and prints its
+// team domain and AUD. Idempotent. Uses the Cloudflare CLI (`cf auth login`), whose
 // OAuth login carries the Access scopes that the wrangler login lacks. No API token needed.
 // Login methods: `cloudflare` is the Cloudflare login (dashboard account) identity provider, `onetimepin` the email PIN.
-//   node setup-access.mjs [--domains cloudflare.com,partner.com] [--emails a@b.com] [--idps cloudflare,onetimepin]
-import fs from 'fs';
+//   node setup-access.mjs --account <account-id> --host <hostname> [--domains cloudflare.com,partner.com] [--emails a@b.com] [--idps cloudflare,onetimepin]
 import { execFileSync } from 'child_process';
-import path from 'path';
-import { fileURLToPath } from 'url';
 
+const argv = process.argv.slice(2);
+const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
 const ACCOUNT = opt('account', process.env.CLOUDFLARE_ACCOUNT_ID || '');
 if (!ACCOUNT) { console.error('--account <32-hex-id> or CLOUDFLARE_ACCOUNT_ID is required'); process.exit(1); }
 const HOST = opt('host', '');
 if (!HOST) { console.error('--host <hostname> is required'); process.exit(1); }
 const APP_NAME = 'PQ readiness check';
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const argv = process.argv.slice(2);
-const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
 const domains = opt('domains', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const idpTypes = opt('idps', 'cloudflare').split(',').map((s) => s.trim()).filter(Boolean);
 const emails = opt('emails', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -40,8 +36,8 @@ async function cf(method, p, body) {
 
 let org;
 try { org = await cf('GET', '/access/organizations'); } catch (e) {
-  console.error('No Zero Trust organization readable on account Tim. ' + e.message);
-  console.error('Open Zero Trust in the dashboard for account Tim once to pick a team name, then run this again.');
+  console.error('No Zero Trust organization readable on this account. ' + e.message);
+  console.error('Open Zero Trust in the dashboard once to pick a team name, then run this again.');
   process.exit(2);
 }
 const teamDomain = 'https://' + org.auth_domain;
@@ -71,9 +67,3 @@ if (app) { app = await cf('PUT', `/access/apps/${app.id}`, appBody); console.log
 else { app = await cf('POST', '/access/apps', appBody); console.log('APP    created ' + app.id); }
 console.log('AUD    ' + app.aud);
 console.log('ALLOW  ' + [...domains.map((d) => '@' + d), ...emails].join(', '));
-
-const wf = path.join(HERE, 'wrangler.jsonc');
-let w = fs.readFileSync(wf, 'utf8');
-w = w.replace(/"ACCESS_TEAM_DOMAIN": "[^"]*"/, `"ACCESS_TEAM_DOMAIN": "${teamDomain}"`).replace(/"ACCESS_AUD": "[^"]*"/, `"ACCESS_AUD": "${app.aud}"`);
-fs.writeFileSync(wf, w);
-console.log('WROTE  wrangler.jsonc vars; deploy next');

@@ -1,0 +1,26 @@
+{
+  "name": "pq-readiness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "wrangler deploy --dry-run --outdir dist",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "4.158.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SESSION_KEY": {
+        "description": "Encrypts the Cloudflare sign-ins of your visitors. Generate a new value with `openssl rand -base64 32` and keep it secret."
+      },
+      "KV": {
+        "description": "Holds the encrypted one-hour sign-in sessions."
+      },
+      "REPORTS": {
+        "description": "Stores the finished reports. The Worker deletes them after 30 days."
+      }
+    }
+  }
+}

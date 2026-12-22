@@ -160,3 +160,17 @@ export function messagePage(title, text) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${CSS}</style></head>
 <body><div class="page"><header class="top"><span class="brand">${CLOUD}<i></i>PQ readiness</span></header><section class="sec"><h2>${esc(title)}</h2><p class="sub">${esc(text)}</p><p style="margin-top:20px"><a class="btn" href="/">Back to the start</a></p></section></div></body></html>`;
 }
+
+const SETUP = {
+  access: ['Sign in through Cloudflare Access', 'This site only answers requests that Cloudflare Access has authenticated.',
+    'If you run this Worker, turn on Access for it:',
+    ['In the Cloudflare dashboard, open Workers &amp; Pages and select this Worker.', 'Open the Access tab and select <b>Protect this Worker behind Access</b>.', 'Choose <b>All traffic</b>, pick who may sign in, and select <b>Apply Access</b>.', 'Reload this page.']],
+  key: ['One setting is missing', 'The secret SESSION_KEY is not set or is not 32 bytes in base64. It encrypts the Cloudflare sign-ins of your visitors.',
+    'To set it:',
+    ['Generate a value with <code>openssl rand -base64 32</code>.', 'In the Cloudflare dashboard, open this Worker, then Settings, Variables and Secrets.', 'Add SESSION_KEY with the type Secret and deploy.', 'Reload this page.']],
+};
+export function setupPage(kind) {
+  const [title, text, lead, steps] = SETUP[kind];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${CSS}</style></head>
+<body><div class="page"><header class="top"><span class="brand">${CLOUD}<i></i>PQ readiness</span></header><section class="sec"><h2>${title}</h2><p class="sub">${text}</p><p class="sub" style="margin-top:20px">${lead}</p><ol class="sub">${steps.map((s) => `<li>${s}</li>`).join('')}</ol><p style="margin-top:20px"><a class="btn" href="/">Reload</a></p></section></div></body></html>`;
+}

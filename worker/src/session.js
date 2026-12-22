@@ -23,6 +23,8 @@ async function aesKey(env) {
   return key;
 }
 
+export const sessionKeyOk = (env) => aesKey(env).then(() => true, () => false);
+
 export async function seal(env, obj) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), enc.encode(JSON.stringify(obj))));

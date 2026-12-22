@@ -60,7 +60,7 @@ const strip = (r) => { const { summary, summarySource, narration, templateSummar
 ok(strip(cli) === strip(report), 'CLI evaluate gives the same report (apart from the AI summary)');
 ok((report.templateSummary || report.summary) === cli.summary, 'template summary identical');
 const cliHtml = renderHtml({ ...cli, summary: report.summary, summarySource: report.summarySource, narration: report.narration, templateSummary: report.templateSummary },
-  { css: fs.readFileSync(path.join(HERE, '../scripts/report.css'), 'utf8'), checksMd: fs.readFileSync(path.join(HERE, '../references/checks.md'), 'utf8'), links: { json: `/r/${id}/report.json` } });
+  { css: fs.readFileSync(path.join(HERE, '../scripts/report.css'), 'utf8'), checksMd: fs.readFileSync(path.join(HERE, '../references/checks.md'), 'utf8'), links: { json: `/r/${id}/report.json`, retest: `/?retest=${acc.id}&prev=${id}` } });
 ok(cliHtml === html, 'CLI render gives byte-identical HTML');
 const mdW = await fetch(`${BASE}/r/${id}/report.md`, { headers: { cookie } }).then((r) => r.text());
 ok((await fetch(`${BASE}/r/${id}/report.md?download`, { headers: { cookie } })).headers.get('content-disposition')?.includes('.md'), 'Markdown download header');
