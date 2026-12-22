@@ -70,6 +70,9 @@ details ul{margin:8px 0 0;padding-left:18px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .note{padding:12px 14px;border-left:3px solid var(--c,var(--orange));background:var(--cb,var(--warn-bg));font-size:14px;margin-top:14px}
 .note.err{--c:var(--err);--cb:var(--err-bg)}.note.ok{--c:var(--ok);--cb:var(--ok-bg)}
+.quote{margin:0;padding:22px 26px;border-left:3px solid var(--orange);background:var(--rec);font:400 21px/1.45 var(--display);letter-spacing:-.01em;max-width:78ch}
+.quote footer{margin-top:12px;font:400 12px/1.4 var(--mono);letter-spacing:0;color:var(--muted)}
+.quote footer a{color:var(--muted)}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
 th{font:500 11.5px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -88,7 +91,11 @@ export function appPage({ email, error }) {
 <section class="hero"><div><span class="eyebrow">Read-only assessment</span><h1>How ready is your account for post-quantum encryption?</h1>
 <p>Connect a Cloudflare account. The check reads your settings, certificates and traffic, changes nothing, and shows what already works and what to do next.</p></div>${loadingMark('ap')}</section>
 ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : ''}
-<section class="sec" id="connect"><div class="sh"><span class="sn">01</span><div><h2>Connect an account</h2><p class="sub">Both ways give the same result. The check only asks for read access.</p></div></div>
+<section class="sec" id="why"><div class="sh"><span class="sn">01</span><div><h2>Why should I care?</h2></div></div>
+  <blockquote class="quote">"Someone can record encrypted traffic today and store it until they find a way to break it, so traffic that has to stay private for years needs post-quantum encryption now."
+    <footer><a href="https://blog.cloudflare.com/project-quantum-leap/" target="_blank" rel="noopener">Cloudflare, Project Quantum Leap, 3 Dec 2026</a></footer></blockquote>
+</section>
+<section class="sec" id="connect"><div class="sh"><span class="sn">02</span><div><h2>Connect an account</h2><p class="sub">Both ways give the same result. The check only asks for read access.</p></div></div>
   <div id="connected" class="note ok" hidden></div>
   <div class="cards" id="connectCards">
     <div class="card"><span class="cap-k">Recommended</span><h3>Sign in with Cloudflare</h3><p>You approve read-only scopes on the Cloudflare consent page. You can untick any of them, and the matching checks then show as Unverified.</p>
@@ -99,7 +106,7 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
       <details><summary>Permissions to grant (all Read)</summary><ul>${perms}</ul><p style="margin-top:8px"><a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Create a token in the dashboard</a></p></details></div>
   </div>
 </section>
-<section class="sec" id="scope" hidden><div class="sh"><span class="sn">02</span><div><h2>Choose what to check</h2><p class="sub">Up to 50 zones per run. Each zone takes a few seconds.</p></div></div>
+<section class="sec" id="scope" hidden><div class="sh"><span class="sn">03</span><div><h2>Choose what to check</h2><p class="sub">Up to 50 zones per run. Each zone takes a few seconds.</p></div></div>
   <div id="prevBanner" class="note" hidden style="margin:0 0 18px"></div>
   <div class="grid2">
     <label class="f">Account<select class="in" id="account"></select></label>
@@ -119,11 +126,11 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
     </div></details>
   <div class="row" style="margin-top:22px"><button class="btn" id="run">Run the assessment</button><button class="btn ghost" id="disconnect" type="button">Disconnect account</button></div>
 </section>
-<section class="sec" id="progress" hidden><div class="sh"><span class="sn">03</span><div><h2>Running the assessment</h2><p class="sub" id="progSub">This usually takes one to three minutes. You can leave the page. The report appears under My reports.</p></div></div>
+<section class="sec" id="progress" hidden><div class="sh"><span class="sn">04</span><div><h2>Running the assessment</h2><p class="sub" id="progSub">This usually takes one to three minutes. You can leave the page. The report appears under My reports.</p></div></div>
   <ol class="steps"><li data-k="collect"><b>01</b><span id="collectLabel">Read settings, certificates and traffic</span></li><li data-k="evaluate"><b>02</b>Score every area with the rules</li><li data-k="narrate"><b>03</b>Write the summary</li><li data-k="render"><b>04</b>Build the report</li></ol>
   <div id="progMsg"></div>
 </section>
-<section class="sec" id="reports"><div class="sh"><span class="sn">04</span><div><h2>My reports</h2><p class="sub">Only you can see these. They are deleted after 30 days.</p></div></div><div id="reportList"><p class="sub">Loading…</p></div></section>
+<section class="sec" id="reports"><div class="sh"><span class="sn">05</span><div><h2>My reports</h2><p class="sub">Only you can see these. They are deleted after 30 days.</p></div></div><div id="reportList"><p class="sub">Loading…</p></div></section>
 <footer class="foot">The assessment only reads settings and uses public sources. It is not a certification, and product dates are Cloudflare's current targets. The report lists what it does not cover, including Snippets, Cloud Connector, DNS-only hostnames and untested origin paths.</footer>
 </div>
 <script>
