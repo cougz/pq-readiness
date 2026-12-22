@@ -636,12 +636,23 @@ test('the closest DNS record decides whether a Worker call reaches an origin', (
     assert.deepEqual(statuses(over, 'fail', ['pqh']), ['Amber', 'Red', false], name);
     assert.deepEqual(statuses(over, 'untested'), ['Unverified', undefined, false], name);
   }
-  // The other way round, the proxied wildcard is the closer one and the call goes through Cloudflare.
-  assert.notEqual(statuses({ cloudflareNames: ['*.dev.example.com', 'app.example.com'], dnsOnlyWebCount: 1, dnsOnlyWeb: ['*.example.com -> 20.4.4.4'] }, 'fail')[0], 'Amber');
+  // A delegated subdomain or a record type that the collector doesn't list.
+  assert.deepEqual(statuses({}, 'fail'), ['Amber', undefined, false]);
+  assert.deepEqual(statuses({}, 'fail', ['pqh']), ['Amber', 'Red', false]);
+  assert.deepEqual(statuses({}, 'untested'), ['Unverified', undefined, false]);
+  assert.ok(!['Amber', 'Unverified'].includes(statuses({}, 'pass')[0]));
+  assert.ok(!['Amber', 'Unverified'].includes(statuses({ cloudflareNames: ['*.example.com', 'api.dev.example.com'] }, 'untested')[0]), 'its own proxied record');
 });
 
 test('a test on another port clears no measured host', () => {
   const c = collection([zone({ analytics: classical('shop.example.com', 'X25519Kyber768Draft00'), originComplianceModes: ['pqh'] })]);
   const at = (port) => run(c, { originTests: [originTest('PASS', { target: '20.6.6.6:' + port, sni: 'shop.example.com' })] });
   assert.equal(statusOf(at(8443), 'O4'), 'Amber');
+});
+
+test('a DNS-only wildcard is no proof while the list of proxied names is cut', () => {
+  const c = (tunnels) => collection([zone({ plan: 'Free Website', analytics: UNMEASURED, dns: { counts: { direct: 1, tunnel: tunnels }, directOrigins: ['www.example.com CNAME t9.example.com'], cloudflareNames: ['t1.example.com'], dnsOnlyWebCount: 1, dnsOnlyWeb: ['*.example.com -> 20.4.4.4'] } })]);
+  const originTests = [originTest('PASS', { target: 't9.example.com:443' })];
+  assert.equal(statusOf(run(c(120), { originTests }), 'O3u'), 'Unverified');
+  assert.equal(statusOf(run(c(1), { originTests }), 'O3u'), undefined);
 });

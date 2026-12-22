@@ -390,12 +390,10 @@ export function evaluate(collection, opts = {}) {
   const isProxied = (h) => !dnsOnlyFor(h) && !!closest(h, proxiedNames);
   const endsAtCloudflare = (n) => { let c = dnsOnlyMap.get(n); for (let i = 0; i < 8 && dnsOnlyFor(c); i++) c = dnsOnlyMap.get(dnsOnlyFor(c)); return CF_TARGET.test(c) || isProxied(c); };
   const reachesOrigin = (h) => !!dnsOnlyFor(h) && !endsAtCloudflare(dnsOnlyFor(h));
-  // A cut list can miss a DNS-only name that a proxied wildcard seems to cover.
-  const dnsOnlyCut = (z) => (z.dns && z.dns.dnsOnlyWebCount) > arr(z.dns && z.dns.dnsOnlyWeb).length;
   const zoneOf = (h) => zones.filter((z) => h === z.name || h.endsWith('.' + z.name)).sort((a, b) => b.name.length - a.name.length)[0];
   const inZones = (h) => !!zoneOf(h);
   const isRecordContent = (o) => directRecords.some((d) => d.content === o.addr);
-  const isEdgeTest = (o) => CF_TARGET.test(o.addr) || (!reachesOrigin(o.addr) && (!!dnsOnlyFor(o.addr) || isProxied(o.addr) || (inZones(o.addr) && (!isRecordContent(o) || namesCut(zoneOf(o.addr))))));
+  const isEdgeTest = (o) => CF_TARGET.test(o.addr) || (!(reachesOrigin(o.addr) && (dnsOnlyFor(o.addr) === o.addr || !namesCut(zoneOf(o.addr)))) && (!!dnsOnlyFor(o.addr) || isProxied(o.addr) || (inZones(o.addr) && (!isRecordContent(o) || namesCut(zoneOf(o.addr))))));
   const edgeTests = allTests.filter(isEdgeTest);
   const tests = allTests.filter((o) => !isEdgeTest(o) && ['PASS', 'FAIL'].includes(o.result));
   const unusableTests = allTests.filter((o) => !['PASS', 'FAIL'].includes(o.result));
@@ -442,9 +440,9 @@ export function evaluate(collection, opts = {}) {
   const W = acct.workers && typeof acct.workers === 'object' ? acct.workers : {};
   const wPairs = (x) => (Array.isArray(x) ? x.map((y) => y.split(' ')) : null);
   const wCalls = wPairs(W.calls), wDomains = wPairs(W.domains);
-  // A call to a proxied hostname of these zones goes to a record that O3 already covers. The list of DNS-only names can be cut,
-  // so every other hostname needs a result.
-  const callsOf = (scripts) => uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || !isProxied(h) || (dnsOnlyCut(zoneOf(h)) && !proxiedNames.includes(h))).map((host) => {
+  // A call to a listed proxied hostname of these zones goes to a record that O3 already covers. A wildcard match isn't enough,
+  // because a DNS-only record, a delegated subdomain or a record that isn't listed can answer instead.
+  const callsOf = (scripts) => uniq((wCalls || []).filter(([script]) => scripts.includes(script)).map((x) => x[1])).filter((h) => !inZones(h) || !proxiedNames.includes(h)).map((host) => {
     const own = otherTests.filter((o) => o.addr === host && o.sni === host && o.port === 443), radarSays = (W.tests || {})[host];
     return { host, state: own.some((o) => o.result === 'FAIL') ? 'fail' : own.length || radarSays === 'pass' ? 'pass' : radarSays === 'fail' ? 'fail' : 'open', unread: !own.length && unread(radarSays) };
   });
