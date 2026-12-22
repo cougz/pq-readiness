@@ -8,6 +8,7 @@ import { renderHtml, renderMarkdown, RENDER_VERSION } from '../../scripts/lib/re
 import reportCss from '../../scripts/report.css';
 import checksMd from '../../references/checks.md';
 import { McpClient } from '../../scripts/lib/mcp.mjs';
+import { readEvidence } from '../../scripts/lib/evidence.mjs';
 import { registerClient, pkcePair, randomString, authorizeUrl, exchangeCode, revoke } from '../../scripts/lib/oauth.mjs';
 
 export { AssessmentRun } from './run.js';
@@ -164,6 +165,13 @@ async function handle(request, env, ctx) {
       const b = await request.json().catch(() => ({}));
       if (!ACCOUNT.test(b.accountId || '')) return err(400, 'Bad account ID.');
       const zones = Array.isArray(b.zones) ? b.zones.filter((z) => typeof z === 'string' && ZONE.test(z)).slice(0, 50) : [];
+      let evidence = null;
+      try {
+        const e = readEvidence({ originTests: String(b.originTests || ''), ipsecProofs: String(b.ipsecProofs || ''), originTestsComplete: b.originTestsComplete === true });
+        if (e.originTests.length || e.ipsecProofs.length || e.originTestsComplete) evidence = e;
+        if (String(b.originTests || '').trim() && !e.originTests.length) return err(400, 'The origin test output has no RESULT line. Paste the full output of scripts/origin-test.sh.');
+        if (String(b.ipsecProofs || '').trim() && !e.ipsecProofs.length) return err(400, 'Start each IPsec status with a line tunnel=<name of the tunnel>.');
+      } catch (e) { return err(400, e.message); }
       const id = randomString(18);
       let previousRunId = typeof b.previousRunId === 'string' && ID.test(b.previousRunId) ? b.previousRunId : null;
       if (!previousRunId) {
@@ -178,7 +186,7 @@ async function handle(request, env, ctx) {
         id, owner, email, token: await bearer(env, session), route: session.creds.kind === 'oauth' ? 'oauth' : 'token',
         accountId: b.accountId, zones, hours: 24, lang: b.lang === 'de' ? 'de' : 'en',
         customer: String(b.customer || '').slice(0, 80) || undefined, preparedBy: String(b.preparedBy || '').slice(0, 80) || undefined,
-        previousRunId,
+        previousRunId, evidence,
       };
       await env.RUNS.get(env.RUNS.idFromName(id)).start(job);
       return json({ id }, 202);

@@ -67,7 +67,7 @@ Pick one route and write it into the report under "Method".
 
 | Route | How | When |
 |---|---|---|
-| A. Partner user with read-only role (recommended) | The customer invites the partner engineer to the account with the role **Administrator Read Only**, or the partner already has it through Organizations or the Tenant API. The partner signs in with OAuth | Normal case. Covers every check except Logpush job configuration, which this role can't view (S25 in checks); ask the customer for the field list or a screenshot |
+| A. Partner user with read-only role (recommended) | The customer invites the partner engineer to the account with the role **Administrator Read Only**, or the partner already has it through Organizations or the Tenant API. The partner signs in with OAuth | Normal case. Covers every check except Logpush job configuration, which this role can't view (S25 in checks); the report shows it as Unverified |
 | B. Customer-created API token | The customer creates a token with the read permissions below, sends it through a secure channel, and revokes it after the assessment | No user access possible |
 | C. Customer runs the agent | The customer installs the MCP server and runs this skill; the partner reviews the output | Strict customers |
 | D. Domain only, no account access | Only the outside-in checks (Radar PQ test, edge certificate chain, origin test if the customer runs it). The Radar API still needs a Cloudflare login of the partner's own; without one, use the web test at https://radar.cloudflare.com/post-quantum. Mark every account-level area "not checked" | Pre-sales, first conversation |
@@ -95,11 +95,11 @@ All read. Taken from the `x-api-token-group` field of the Cloudflare OpenAPI spe
 | Zone | Config Settings Read, Origin Read, Transform Rules Read, Zone WAF Read | Rules phase entrypoints that change TLS or use the PQ fields |
 | Zone | Load Balancers Read | Load balancers (Automatic key exchange doesn't scan pool endpoints) |
 | Zone | Workers Routes Read | Worker routes (Worker `fetch()` follows the origin key exchange settings) |
-| Zone | Logs Write, only if the customer agrees | The spec lists only Logs Write for reading Logpush jobs, and it grants write access. Better skip it and ask the customer for the field list of their `http_requests` jobs |
+| Zone | None for Logpush | Reading Logpush jobs needs Logs Write, which also allows changes. Don't grant it. The report shows L1 as Unverified, and the customer checks the fields in the dashboard |
 
 Radar: the spec lists User Details Read for `/radar/post_quantum/tls/support`. If the Radar call fails with an account token, use the web test at https://radar.cloudflare.com/post-quantum for the same hostnames.
 
-Three paths have no group in the spec (`/settings/auto_origin_tls_kex`, `/settings/origin_tls_compliance_modes`, `/devices/policy`). Zone Settings Read and Zero Trust Read are the closest groups; confirm in the token UI. If a call returns 403 with these, the collector marks it `NO_PERMISSION_OR_NOT_ENTITLED` and the report lists it under "Not checked".
+Three paths have no group in the spec (`/settings/auto_origin_tls_kex`, `/settings/origin_tls_compliance_modes`, `/devices/policy`). Zone Settings Read and Zero Trust Read are the closest groups; confirm in the token UI. If a call returns 403 with these, the collector marks it `NO_PERMISSION_OR_NOT_ENTITLED` and the report lists it as Unverified.
 
 ## 5. Verify before you collect
 
@@ -120,8 +120,22 @@ Three paths have no group in the spec (`/settings/auto_origin_tls_kex`, `/settin
 
 Run it from a network without TLS inspection. A corporate proxy (Cloudflare Gateway, Zscaler, Netskope and others) answers the handshake itself, so the result describes the proxy, not the origin. The script first runs a control handshake to www.cloudflare.com and prints `INVALID` when the network inspects TLS, or when a known inspection CA answers instead of the origin.
 
+### Add the results to the assessment
+
+| Evidence | CLI | Worker |
+|---|---|---|
+| Origin test | Save each output as `origin-<name>.txt` in the report folder, then run `evaluate` | Paste one or more outputs under Add test results |
+| All targets covered | Add `--tests-complete` | Select the checkbox below the origin tests |
+| IPsec status of a third-party device | Save it as `ipsec-<tunnel>.txt`, or start the file with `tunnel=<name>` | Paste it below a line `tunnel=<name>` |
+
+For a proxied hostname, use the content of its DNS record as the target and the hostname as the SNI, for example `scripts/origin-test.sh 203.0.113.10 www.example.com`. A test against the proxied hostname itself reaches the Cloudflare edge and doesn't count for the origin.
+
+Only confirm that all targets are covered if you listed every service that Workers call, every load balancer pool endpoint, every Spectrum origin and every Origin Rules target.
+
+The IPsec status has to come from the device and show an established IKE tunnel with its key exchange. The report needs ML-KEM-768 or ML-KEM-1024 there. A configured proposal isn't proof. Remove pre-shared keys before you save or paste the output.
+
 ## 7. CLI and hosted Worker
 
-`scripts/assess.mjs` talks to the same MCP server without an agent. `login` runs the Cloudflare sign-in (OAuth 2.1 with PKCE and dynamic client registration at mcp.cloudflare.com) and asks only for the read scopes listed in `scripts/lib/oauth.mjs`. The consent page lets the customer untick scopes; a missing scope turns the matching checks into Not checked. A read-only API token in `CLOUDFLARE_API_TOKEN` works the same way, with the permissions in section 4.
+`scripts/assess.mjs` talks to the same MCP server without an agent. `login` runs the Cloudflare sign-in (OAuth 2.1 with PKCE and dynamic client registration at mcp.cloudflare.com) and asks only for the read scopes listed in `scripts/lib/oauth.mjs`. The consent page lets the customer untick scopes; a missing scope turns the matching checks into Unverified and never raises the score. A read-only API token in `CLOUDFLARE_API_TOKEN` works the same way, with the permissions in section 4.
 
-The hosted Worker runs behind a Cloudflare Access app. It offers the same two ways to connect. The customer token lives encrypted in a one-hour session and in the Durable Object of a run only while the run lasts. Reports are kept in R2 for 30 days under a prefix derived from the signed-in email, so nobody else can open them. To change who may sign in, edit the policy on the Worker's Access tab, or for a hostname-based Access app run `node worker/setup-access.mjs --account <account-id> --host <hostname> --domains example.com,partner.example` (add `--idps cloudflare,onetimepin` for partners without a Cloudflare login) with the Cloudflare CLI logged in (`cf auth login`). The Worker can't run the origin test, so its reports list origins under coverage.
+The hosted Worker runs behind a Cloudflare Access app. It offers the same two ways to connect. The customer token lives encrypted in a one-hour session and in the Durable Object of a run only while the run lasts. Reports are kept in R2 for 30 days under a prefix derived from the signed-in email, so nobody else can open them. To change who may sign in, edit the policy on the Worker's Access tab, or for a hostname-based Access app run `node worker/setup-access.mjs --account <account-id> --host <hostname> --domains example.com,partner.example` (add `--idps cloudflare,onetimepin` for partners without a Cloudflare login) with the Cloudflare CLI logged in (`cf auth login`). The Worker can't run the origin test itself. Paste the output on the start page under Add test results, or the untested origins show as Unverified.

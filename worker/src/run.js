@@ -55,6 +55,8 @@ export class AssessmentRun extends DurableObject {
         accountId: job.accountId, zoneNames: job.zones, hours: job.hours,
         onProgress: (p) => this.setStatus({ zonesDone: p.done, zonesTotal: p.total }),
       });
+      // Stored with the collection, so the CLI gets the same report from the downloaded file.
+      if (job.evidence) collection.evidence = job.evidence;
       await this.setStatus({ step: 'evaluate' });
       let previousReport = null;
       if (job.previousRunId) {
@@ -77,6 +79,7 @@ export class AssessmentRun extends DurableObject {
       const meta = {
         id: job.id, customer: report.meta.customer, accountName: report.meta.accountName, accountId: report.meta.accountId,
         zoneCount: String(report.meta.zoneCount), score: String(report.facts.score ?? ''), label: report.facts.label,
+        evidence: `${report.facts.verifiedCount}/${report.facts.scoredCount}`,
         lang: report.meta.lang, collectedAt: report.meta.collectedAt, summarySource: report.summarySource || 'template', renderVersion: RENDER_VERSION,
         runNumber: String(report.delta ? report.delta.runNumber : 1),
         scoreDelta: report.delta && typeof report.delta.scoreDelta === 'number' ? String(report.delta.scoreDelta) : '',
@@ -87,7 +90,7 @@ export class AssessmentRun extends DurableObject {
         this.env.REPORTS.put(prefix + 'report.json', JSON.stringify(report, null, 1), { httpMetadata: { contentType: 'application/json' }, customMetadata: meta }),
         this.env.REPORTS.put(prefix + 'collection.json', JSON.stringify(collection, null, 1), { httpMetadata: { contentType: 'application/json' }, customMetadata: meta }),
       ]);
-      await this.finish(job, { state: 'done', step: 'done', zonesDone: collection.zones.length, zonesTotal: collection.zones.length, score: report.facts.score, label: report.facts.label, summarySource: report.summarySource || 'template', reads: collection.stats });
+      await this.finish(job, { state: 'done', step: 'done', zonesDone: collection.zones.length, zonesTotal: collection.zones.length, score: report.facts.score, label: report.facts.label, verifiedCount: report.facts.verifiedCount, scoredCount: report.facts.scoredCount, summarySource: report.summarySource || 'template', reads: collection.stats });
     } catch (e) {
       await this.finish(job, { state: 'failed', error: String((e && e.message) || e).slice(0, 500) });
     }

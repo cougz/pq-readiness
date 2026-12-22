@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { evaluate } from './evaluate.mjs';
+import { splitOriginTests, splitIpsecProofs } from './evidence.mjs';
 import { narrate, answerText, MODEL } from './narrate.mjs';
 import { renderHtml, renderMarkdown, validateReport } from './render.mjs';
 import { findChrome, chromeShot } from './chrome-node.mjs';
@@ -16,8 +17,11 @@ const writeJson = (f, o) => fs.writeFileSync(f, JSON.stringify(o, null, 1) + '\n
 export function evaluateDir(dir, opts = {}) {
   const collection = readJson(path.join(dir, 'collection.json'));
   // Origin tests run with OpenSSL outside the collector, one origin-<host>.txt per origin (see SKILL.md).
-  const originTests = fs.readdirSync(dir).filter((f) => /^origin-.+\.txt$/.test(f)).sort()
-    .map((f) => ({ name: f.replace(/^origin-|\.txt$/g, ''), text: read(path.join(dir, f)) }));
+  // The IKE status of a third-party IPsec device goes into ipsec-<tunnel>.txt.
+  const texts = (re) => fs.readdirSync(dir).filter((f) => re.test(f)).sort().map((f) => ({ name: f.replace(/^[a-z]+-|\.txt$/g, ''), text: read(path.join(dir, f)) }));
+  const originTests = texts(/^origin-.+\.txt$/).flatMap((f) => { const all = splitOriginTests(f.text); return all.length > 1 ? all : [f]; });
+  const ipsecProofs = texts(/^ipsec-.+\.txt$/).flatMap((f) => { const all = splitIpsecProofs(f.text); return all.length ? all : [f]; });
+  const supplied = originTests.length || ipsecProofs.length || opts.originTestsComplete ? { originTests, ipsecProofs } : {};
   let previousReport = opts.previousReport || null;
   if (!previousReport && opts.prev) {
     previousReport = readJson(opts.prev);
@@ -37,10 +41,10 @@ export function evaluateDir(dir, opts = {}) {
     } catch {}
   }
   const clean = Object.fromEntries(Object.entries(opts).filter(([k, v]) => k !== 'prev' && v !== undefined && v !== null));
-  const report = evaluate(collection, { ...clean, originTests, previousReport });
+  const report = evaluate(collection, { ...clean, ...supplied, previousReport });
   writeJson(path.join(dir, 'report.json'), report);
   const f = report.facts;
-  console.log(`EVALUATED ${f.score === null ? 'n/a' : f.score} of 100, ${f.label}, ${report.findings.length} findings -> ${path.join(dir, 'report.json')}`);
+  console.log(`EVALUATED ${f.score === null ? 'n/a' : f.score} of 100, ${f.label}, evidence for ${f.verifiedCount} of ${f.scoredCount} areas, ${report.findings.length} findings -> ${path.join(dir, 'report.json')}`);
   return report;
 }
 

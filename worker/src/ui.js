@@ -18,7 +18,7 @@ const CSS = `
 *{box-sizing:border-box}
 body{margin:0;color:var(--text);font:400 15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;background:var(--gutter) radial-gradient(rgb(0 0 0/.09) 1px,transparent 1.3px) 0 0/14px 14px}
 a{color:var(--orange-text);text-underline-offset:4px;text-decoration-style:dotted}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 .page{max-width:1080px;margin:0 auto;min-height:100vh;background:var(--bg);border-left:1px dashed var(--dash);border-right:1px dashed var(--dash)}
 .top{display:flex;align-items:center;gap:14px;height:56px;padding:0 24px;border-bottom:1px solid var(--border)}
 .cf-cloud{width:57px;height:26px}.cf-cloud .a{fill:#FF5F08}.cf-cloud .b{fill:#FF9910}
@@ -47,6 +47,7 @@ h2{margin:0;font:400 clamp(24px,2.6vw,32px)/1.1 var(--display);letter-spacing:-.
 .btn.ghost{background:#fff;color:var(--text);box-shadow:var(--pill)}.btn.ghost:hover{background:var(--rec)}
 .btn.small{height:32px;padding:0 14px;font-size:13px}
 .in{width:100%;height:42px;padding:0 12px;border:1px solid var(--border-strong);border-radius:8px;background:#fff}
+textarea.in{height:130px;padding:10px 12px;font:400 12px/1.5 var(--mono);resize:vertical}
 .in:focus{outline:2px solid var(--orange);outline-offset:1px}
 label.f{display:grid;gap:6px;font-size:13px;color:var(--text-default)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -90,7 +91,7 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
 <section class="sec" id="connect"><div class="sh"><span class="sn">01</span><div><h2>Connect an account</h2><p class="sub">Both ways give the same result. The check only asks for read access.</p></div></div>
   <div id="connected" class="note ok" hidden></div>
   <div class="cards" id="connectCards">
-    <div class="card"><span class="cap-k">Recommended</span><h3>Sign in with Cloudflare</h3><p>You approve read-only scopes on the Cloudflare consent page. You can untick any of them, and the matching checks then show as Not checked.</p>
+    <div class="card"><span class="cap-k">Recommended</span><h3>Sign in with Cloudflare</h3><p>You approve read-only scopes on the Cloudflare consent page. You can untick any of them, and the matching checks then show as Unverified.</p>
       <a class="btn" href="/auth/cloudflare/start">Sign in with Cloudflare</a>
       <details><summary>Scopes this asks for</summary><p style="margin-top:8px">${READ_SCOPES.map((s) => `<code>${esc(s)}</code>`).join(' ')}</p></details></div>
     <div class="card"><span class="cap-k">Alternative</span><h3>Paste a read-only API token</h3><p>Create a token under My Profile, API Tokens with the read permissions below, for the account and its zones.</p>
@@ -107,6 +108,15 @@ ${error ? `<div class="sec"><div class="note err">${esc(error)}</div></div>` : '
     <div class="f"><span class="cap-k" style="margin-bottom:4px">Report language</span><div class="seg" id="lang"><button type="button" data-v="en" aria-pressed="true">English</button><button type="button" data-v="de" aria-pressed="false">Deutsch</button></div></div>
   </div>
   <div style="margin-top:20px"><div class="row"><span class="cap-k">Zones</span><button type="button" class="btn ghost small" id="all">Select all</button><button type="button" class="btn ghost small" id="none">Clear</button></div><div class="zones" id="zones"></div></div>
+  <details id="evidence"><summary>Add test results (optional)</summary>
+    <p>The check can't reach your origin servers or branch devices. Without test results, those parts show as Unverified.</p>
+    <div class="grid2">
+      <div><label class="f">Origin tests<textarea class="in" id="originTests" spellcheck="false" placeholder="Origin PQ test  target=203.0.113.10:443  sni=www.example.com ..."></textarea></label>
+        <p>Run <a href="https://github.com/cougz/pq-readiness/blob/main/scripts/origin-test.sh" target="_blank" rel="noopener"><code>scripts/origin-test.sh</code></a> with the content of the DNS record and the hostname. Paste one or more full outputs.</p>
+        <label class="row" style="flex-wrap:nowrap"><input type="checkbox" id="originTestsComplete"><span>I listed every target that Workers, load balancers, Spectrum and Origin Rules reach, and these tests cover all of them.</span></label></div>
+      <div><label class="f">IPsec status<textarea class="in" id="ipsecProofs" spellcheck="false" placeholder="tunnel=branch-1"></textarea></label>
+        <p>For each tunnel, write <code>tunnel=&lt;name&gt;</code> and paste the status of the established IKE tunnel from the device below it. Remove keys and passwords first.</p></div>
+    </div></details>
   <div class="row" style="margin-top:22px"><button class="btn" id="run">Run the assessment</button><button class="btn ghost" id="disconnect" type="button">Disconnect account</button></div>
 </section>
 <section class="sec" id="progress" hidden><div class="sh"><span class="sn">03</span><div><h2>Running the assessment</h2><p class="sub" id="progSub">This usually takes one to three minutes. You can leave the page; the report appears under My reports.</p></div></div>
@@ -140,16 +150,16 @@ document.querySelectorAll('#lang button').forEach(b=>b.onclick=()=>setLang(b.dat
 $('#tokenForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('/auth/token',{method:'POST',body:JSON.stringify({token:$('#token').value.trim()})});$('#token').value='';await loadSession()}catch(err){alert(err.message)}b.disabled=false});
 $('#disconnect').onclick=async()=>{await api('/api/logout',{method:'POST',body:'{}'});location.href='/'};
 $('#run').onclick=async()=>{const zones=[...document.querySelectorAll('#zones input:checked')].map(c=>c.value);if(zones.length>50){alert('Pick at most 50 zones.');return}
- $('#run').disabled=true;const prev=reportsCache.find(r=>r.accountId===$('#account').value);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({accountId:$('#account').value,zones,lang,customer:$('#customer').value,preparedBy:$('#preparedBy').value,previousRunId:(retestPrev||(prev&&prev.id)||undefined)})});follow(r.id)}catch(e){alert(e.message);$('#run').disabled=false}};
+ $('#run').disabled=true;const prev=reportsCache.find(r=>r.accountId===$('#account').value);try{const r=await api('/api/runs',{method:'POST',body:JSON.stringify({accountId:$('#account').value,zones,lang,customer:$('#customer').value,preparedBy:$('#preparedBy').value,originTests:$('#originTests').value,ipsecProofs:$('#ipsecProofs').value,originTestsComplete:$('#originTestsComplete').checked,previousRunId:(retestPrev||(prev&&prev.id)||undefined)})});follow(r.id)}catch(e){alert(e.message);$('#run').disabled=false}};
 const ORDER=['collect','evaluate','narrate','render','done'];
 async function follow(id){$('#progress').hidden=false;$('#progress').scrollIntoView({behavior:'smooth'});history.replaceState(null,'','/?run='+id);
  for(;;){let s;try{s=await api('/api/runs/'+id)}catch(e){$('#progMsg').innerHTML='<div class="note err">'+esc(e.message)+'</div>';return}
   const k=ORDER.indexOf(s.step);document.querySelectorAll('.steps li').forEach(li=>{const i=ORDER.indexOf(li.dataset.k);li.dataset.s=s.state==='failed'?(i<k?'done':''):i<k||s.state==='done'?'done':i===k?'current':''});
   if(s.zonesTotal)$('#collectLabel').textContent='Read settings, certificates and traffic, '+s.zonesDone+' of '+s.zonesTotal+' zones';
-  if(s.state==='done'){$('#progMsg').innerHTML='<div class="note ok">The report is ready. Score '+esc(s.score)+' of 100, '+esc(s.label)+'. <a href="/r/'+id+'">Open the report</a></div>';$('#run').disabled=false;loadReports();return}
+  if(s.state==='done'){$('#progMsg').innerHTML='<div class="note ok">The report is ready. Score '+esc(s.score)+' of 100, '+esc(s.label)+', with evidence for '+esc(s.verifiedCount)+' of '+esc(s.scoredCount)+' areas. <a href="/r/'+id+'">Open the report</a></div>';$('#run').disabled=false;loadReports();return}
   if(s.state==='failed'){$('#progMsg').innerHTML='<div class="note err">'+esc(s.error)+'</div>';$('#run').disabled=false;return}
   await new Promise(r=>setTimeout(r,2500))}}
-async function loadReports(){try{const r=(await api('/api/reports')).reports;reportsCache=r;$('#reportList').innerHTML=r.length?'<table><thead><tr><th>Date</th><th>Customer</th><th>Zones</th><th>Score</th><th></th></tr></thead><tbody>'+r.map(x=>{const d=x.scoreDelta!==undefined&&x.scoreDelta!==''?Number(x.scoreDelta):null;const dStr=d===null?'':(d>0?' (+'+d+')':d<0?' ('+d+')':' (0)');const rn=Number(x.runNumber||1)>1?' · Run #'+x.runNumber:'';return '<tr><td>'+esc((x.collectedAt||'').slice(0,10))+esc(rn)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(x.zoneCount)+'</td><td><span class="score">'+esc(x.score)+'</span> '+esc(x.label)+esc(dStr)+'</td><td class="row"><a class="btn ghost small" href="/r/'+x.id+'">Open</a><button class="btn ghost small" data-del="'+x.id+'">Delete</button></td></tr>'}).join('')+'</tbody></table>':'<p class="sub">No reports yet.</p>';
+async function loadReports(){try{const r=(await api('/api/reports')).reports;reportsCache=r;$('#reportList').innerHTML=r.length?'<table><thead><tr><th>Date</th><th>Customer</th><th>Zones</th><th>Score</th><th></th></tr></thead><tbody>'+r.map(x=>{const d=x.scoreDelta!==undefined&&x.scoreDelta!==''?Number(x.scoreDelta):null;const dStr=d===null?'':(d>0?' (+'+d+')':d<0?' ('+d+')':' (0)');const rn=Number(x.runNumber||1)>1?' · Run #'+x.runNumber:'';return '<tr><td>'+esc((x.collectedAt||'').slice(0,10))+esc(rn)+'</td><td>'+esc(x.customer)+'</td><td>'+esc(x.zoneCount)+'</td><td><span class="score">'+esc(x.score)+'</span> '+esc(x.label)+esc(dStr)+(x.evidence?'<br><small>Evidence '+esc(x.evidence)+' areas</small>':'')+'</td><td class="row"><a class="btn ghost small" href="/r/'+x.id+'">Open</a><button class="btn ghost small" data-del="'+x.id+'">Delete</button></td></tr>'}).join('')+'</tbody></table>':'<p class="sub">No reports yet.</p>';
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this report?'))return;await api('/api/reports/'+b.dataset.del,{method:'DELETE'});loadReports()})}catch(e){$('#reportList').innerHTML='<div class="note err">'+esc(e.message)+'</div>'}}
 loadSession().catch(e=>{$('#connected').hidden=false;$('#connected').className='note err';$('#connected').textContent=e.message});loadReports();
 const run=new URLSearchParams(location.search).get('run');if(run)follow(run);

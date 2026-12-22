@@ -24,15 +24,18 @@ async () => {
       const msg = String((e && e.message) || e);
       const m = msg.match(/HTTP (\d{3})/);
       const status = m ? Number(m[1]) : 0;
+      // 10000 and 9109 mean the access lacks a permission. 1404 and similar mean the product isn't in use.
+      const code = Number((msg.match(/"code":\s*(\d+)/) || [])[1] || 0);
+      const why = [10000, 9109].includes(code) ? "NO_PERMISSION" : code === 1404 || /no quota|not entitled|plan level/i.test(msg) ? "NOT_ENTITLED" : "";
       if (status === 401 || status === 403) { stats.denied++; if (stats.deniedPaths.length < 40) stats.deniedPaths.push(short(path)); }
       else if (status === 404) stats.notFound++;
       else if (status === 400) stats.notOnPlan++;
       else { stats.error++; if (stats.errorPaths.length < 20) stats.errorPaths.push(status + " " + short(path) + " " + msg.slice(0, 80)); }
-      return { ok: false, status, error: msg.slice(0, 160) };
+      return { ok: false, status, why, error: msg.slice(0, 160) };
     }
   };
   const get = (path, query) => call("GET", path, query);
-  const fail = (r) => (r.status === 403 || r.status === 401 ? "NO_PERMISSION_OR_NOT_ENTITLED" : r.status === 404 ? "NOT_FOUND" : r.status === 400 ? "NOT_AVAILABLE_ON_PLAN_OR_INVALID" : "ERROR " + r.status);
+  const fail = (r) => (r.why && r.status !== 404 ? r.why : r.status === 403 || r.status === 401 ? "NO_PERMISSION_OR_NOT_ENTITLED" : r.status === 404 ? "NOT_FOUND" : r.status === 400 ? "NOT_AVAILABLE_ON_PLAN_OR_INVALID" : "ERROR " + r.status);
   const val = (r, f) => {
     if (!r.ok) return fail(r);
     try { return f(r.result); } catch (e) { stats.error++; stats.errorPaths.push("PARSE " + String(e).slice(0, 80)); return "PARSE_ERROR"; }
@@ -65,9 +68,28 @@ async () => {
   const isClassical = (g) => !!g && !isPQ(g) && !isDraft(g) && !["UNK", "NONE", "(empty)"].includes(g);
   const KEEP = ["ssl", "min_tls_version", "tls_1_3", "ciphers", "always_use_https", "automatic_https_rewrites", "security_header", "0rtt", "http3", "ech", "tls_client_auth", "opportunistic_encryption", "origin_max_http_version"];
   const hsts = (v) => { const h = (v && v.strict_transport_security) || {}; return h.enabled ? "on max_age=" + h.max_age + (h.include_subdomains ? " includeSubDomains" : "") + (h.preload ? " preload" : "") : "off"; };
+  // Key type and size from a certificate PEM. The signature field of the API describes the issuing CA instead.
+  const keyOf = (pem) => {
+    try {
+      const b = Uint8Array.from(atob(String(pem).replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+      const tlv = (o) => { let l = b[o + 1], h = 2; if (l & 0x80) { const n = l & 0x7f; l = 0; for (let i = 0; i < n; i++) l = l * 256 + b[o + 2 + i]; h += n; } return { tag: b[o], start: o + h, end: o + h + l }; };
+      const kids = (n) => { const a = []; for (let o = n.start; o < n.end;) { const t = tlv(o); a.push(t); o = t.end; } return a; };
+      const hex = (n) => Array.from(b.slice(n.start, n.end), (x) => x.toString(16).padStart(2, "0")).join("");
+      const tbs = kids(kids(tlv(0))[0]);
+      const spki = kids(tbs[tbs[0].tag === 0xa0 ? 6 : 5]);
+      const alg = kids(spki[0]), oid = hex(alg[0]);
+      if (oid === "2a864886f70d010101") {
+        const mod = kids(tlv(spki[1].start + 1))[0];
+        const at = b[mod.start] === 0 ? mod.start + 1 : mod.start;
+        return "RSA " + ((mod.end - at) * 8 - Math.clz32(b[at]) + 24);
+      }
+      if (oid === "2a8648ce3d0201") return "ECDSA " + ({ "2a8648ce3d030107": "P-256", "2b81040022": "P-384", "2b81040023": "P-521" }[hex(alg[1])] || "other curve");
+      return { "2b6570": "Ed25519", "608648016503040311": "ML-DSA-44", "608648016503040312": "ML-DSA-65", "608648016503040313": "ML-DSA-87" }[oid] || "unknown";
+    } catch (e) { return "unknown"; }
+  };
   const gqlData = (raw) => (raw && (raw.data || (raw.result && raw.result.data))) || null;
 
-  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-17b", accountId: ACCOUNT_ID, account: null, zones: [], stats };
+  const out = { collectedAt: new Date().toISOString(), collectorVersion: "2026-12-22a", accountId: ACCOUNT_ID, account: null, zones: [], stats };
 
   // Account
   const acct = await get("/accounts/" + ACCOUNT_ID);
@@ -93,11 +115,26 @@ async () => {
     "query($z:String!,$s:Time!,$e:Time!){viewer{zones(filter:{zoneTag:$z}){",
     "client:httpRequestsAdaptiveGroups(limit:30," + W + "},orderBy:[count_DESC]){count dimensions{clientTlsKeyExchangeGroup clientSslProtocol}}",
     "origin:httpRequestsAdaptiveGroups(limit:30," + W + "},orderBy:[count_DESC]){count dimensions{originTlsKeyExchangeGroup}}",
-    "originHosts:httpRequestsAdaptiveGroups(limit:100," + W + ",originTlsKeyExchangeGroup_neq:\"UNK\"},orderBy:[count_DESC]){count dimensions{clientRequestHTTPHost originTlsKeyExchangeGroup}}",
+    "originHosts:httpRequestsAdaptiveGroups(limit:500," + W + ",originTlsKeyExchangeGroup_neq:\"UNK\"},orderBy:[count_DESC]){count dimensions{clientRequestHTTPHost originTlsKeyExchangeGroup}}",
     "legacyHosts:httpRequestsAdaptiveGroups(limit:20," + W + ",clientSslProtocol_in:[\"TLSv1\",\"TLSv1.1\",\"TLSv1.2\"]},orderBy:[count_DESC]){count dimensions{clientRequestHTTPHost clientSslProtocol}}",
     "topHosts:httpRequestsAdaptiveGroups(limit:50," + W + "},orderBy:[count_DESC]){count dimensions{clientRequestHTTPHost}}",
     "}}}",
   ].join("");
+  // Old clients, split by what Cloudflare did with the request and by the bot decision.
+  const oldClients = (bots) => {
+    const D = "securityAction" + (bots ? " botManagementDecision" : "");
+    return "query($z:String!,$s:Time!,$e:Time!){viewer{zones(filter:{zoneTag:$z}){"
+      + "legacy:httpRequestsAdaptiveGroups(limit:500," + W + ",clientSslProtocol_in:[\"TLSv1\",\"TLSv1.1\",\"TLSv1.2\"]},orderBy:[count_DESC]){count dimensions{clientRequestHTTPHost clientSslProtocol " + D + "}}"
+      + "draft:httpRequestsAdaptiveGroups(limit:200," + W + ",clientTlsKeyExchangeGroup_like:\"%Kyber%\"},orderBy:[count_DESC]){count dimensions{" + D + "}}"
+      + "}}}";
+  };
+  const isBlocked = (a) => /block|challenge|drop|close/i.test(a || "") && !/solved|bypass/i.test(a || "");
+  const isBot = (d) => /^(automated|likely_automated|verified_bot)$/i.test(d || "");
+  const split = (groups) => {
+    const o = { total: 0, blocked: 0, automated: 0 };
+    for (const g of groups) { o.total += g.count; if (isBlocked(g.dimensions.securityAction)) o.blocked += g.count; else if (isBot(g.dimensions.botManagementDecision)) o.automated += g.count; }
+    return o;
+  };
 
   for (const z of zones) {
     const id = z.id, P = "/zones/" + id;
@@ -145,7 +182,7 @@ async () => {
       Z.keyless = val(keyless, (r) => r.map((k) => ({ name: k.name, host: k.host, status: k.status, enabled: k.enabled })));
       Z.aop = { zoneEnabled: val(aopSet, (r) => r.enabled), zoneCerts: val(aopZone, (r) => r.map(certInfo)), hostnameCerts: val(aopHost, (r) => r.map(certInfo)) };
       Z.customOriginTrustStore = val(cots, (r) => r.map(certInfo));
-      Z.clientMtlsCerts = val(clientCerts, (r) => ({ count: r.length, sampled: (clientCerts.info && clientCerts.info.total_count) > r.length, signatures: countBy(r, (c) => c.signature), cas: countBy(r, (c) => (c.certificate_authority && c.certificate_authority.name) || "?") }));
+      Z.clientMtlsCerts = val(clientCerts, (r) => ({ count: r.length, sampled: (clientCerts.info && clientCerts.info.total_count) > r.length, signatures: countBy(r, (c) => c.signature), keys: countBy(r, (c) => keyOf(c.certificate)), cas: countBy(r, (c) => (c.certificate_authority && c.certificate_authority.name) || "?") }));
       Z.customHostnames = val(chList, (r) => ({
         count: chList.info && chList.info.total_count, sampled: (chList.info && chList.info.total_count) > r.length,
         sslCa: countBy(r, (h) => (h.ssl && h.ssl.certificate_authority) || "none"),
@@ -196,12 +233,12 @@ async () => {
             if (ph === "http_config_settings") return /"ssl"|min_tls|automatic_https_rewrites|"hsts"/.test(s);
             if (ph === "http_request_origin") return /origin|sni|host_header/.test(s);
             return /tls_client_key_exchange_group|ssl\.protocol|cf\.tls_version|tls_cipher/.test(s);
-          }).map((x) => ({ desc: x.description, enabled: x.enabled, action: x.action, expr: (x.expression || "").slice(0, 160), params: x.action_parameters ? JSON.stringify(x.action_parameters).slice(0, 120) : undefined }));
+          }).map((x) => ({ desc: x.description, enabled: x.enabled, action: x.action, expr: (x.expression || "").slice(0, 160), exprCut: (x.expression || "").length > 160 || undefined, ssl: x.action_parameters && x.action_parameters.ssl, params: x.action_parameters ? JSON.stringify(x.action_parameters).slice(0, 120) : undefined }));
           return { total: rules.length, relevant: pick };
         });
       }));
       const pr = await get(P + "/pagerules");
-      Z.pageRuleTlsOverrides = val(pr, (r) => r.filter((p) => (p.actions || []).some((a) => ["ssl", "always_use_https", "automatic_https_rewrites"].includes(a.id))).map((p) => ((p.targets && p.targets[0] && p.targets[0].constraint && p.targets[0].constraint.value) || "?") + " " + p.actions.map((a) => a.id + "=" + JSON.stringify(a.value)).join(" ")));
+      Z.pageRuleTlsOverrides = val(pr, (r) => r.filter((p) => p.status !== "disabled" && (p.actions || []).some((a) => ["ssl", "always_use_https", "automatic_https_rewrites"].includes(a.id))).map((p) => ((p.targets && p.targets[0] && p.targets[0].constraint && p.targets[0].constraint.value) || "?") + " " + p.actions.map((a) => a.id + "=" + JSON.stringify(a.value)).join(" ")));
 
       // Other origin paths and logging
       const [lbs, spectrum, lp, wr] = await Promise.all([get(P + "/load_balancers"), get(P + "/spectrum/apps"), get(P + "/logpush/jobs"), get(P + "/workers/routes")]);
@@ -226,6 +263,11 @@ async () => {
         const totalTls = tlsReq.reduce((a, x) => a + x.n, 0);
         const sum = (f) => tlsReq.filter(f).reduce((a, x) => a + x.n, 0);
         const oh = (d.originHosts || []).map((h) => ({ host: h.dimensions.clientRequestHTTPHost, g: h.dimensions.originTlsKeyExchangeGroup || "(empty)", n: h.count, cls: hostClass[String(h.dimensions.clientRequestHTTPHost).replace(/:\d+$/, "")] || "notInDns" }));
+        const notPq = new Set(oh.filter((h) => !isPQ(h.g)).map((h) => h.host));
+        const pqHosts = [...new Set(oh.filter((h) => isPQ(h.g) && !notPq.has(h.host)).map((h) => h.host))];
+        let hostsCut = oh.length >= 500;
+        const matters = (h) => ["direct", "otherZone", "notInDns"].includes(h.cls);
+        const cut = (list, n) => { list = [...list.filter(matters), ...list.filter((h) => !matters(h))]; if (list.slice(n).some(matters)) hostsCut = true; return list.slice(0, n).map(fmt); };
         const fmt = (h) => h.host + " " + h.g + " " + h.n + " [" + h.cls + "]";
         Z.analytics = {
           hours: HOURS, visitorTlsRequests: totalTls,
@@ -234,12 +276,28 @@ async () => {
           visitorTls12OrOlderShare: totalTls ? Math.round((sum((x) => /TLSv1(\.[012])?$/.test(x.p)) / totalTls) * 1000) / 10 : null,
           visitorGroups: cl.slice(0, 8).map((x) => x.g + "/" + x.p + ":" + x.n),
           originGroups: (d.origin || []).map((g) => (g.dimensions.originTlsKeyExchangeGroup || "(empty)") + ":" + g.count),
-          originPqHosts: [...new Set(oh.filter((h) => isPQ(h.g)).map((h) => h.host))].slice(0, 15),
-          originClassicalHosts: oh.filter((h) => isClassical(h.g)).map(fmt).slice(0, 15),
-          originDraftHosts: oh.filter((h) => isDraft(h.g)).map(fmt).slice(0, 10),
-          originNoneHosts: oh.filter((h) => h.g === "NONE").map(fmt).slice(0, 25),
+          originPqHosts: pqHosts.slice(0, 40),
+          originClassicalHosts: cut(oh.filter((h) => isClassical(h.g)), 20),
+          originDraftHosts: cut(oh.filter((h) => isDraft(h.g)), 10),
+          originNoneHosts: cut(oh.filter((h) => h.g === "NONE"), 25),
           legacyTlsHosts: (d.legacyHosts || []).slice(0, 8).map((h) => h.dimensions.clientRequestHTTPHost + " " + h.dimensions.clientSslProtocol + " " + h.count),
         };
+        Z.analytics.originHostsCut = hostsCut || pqHosts.length > 40;
+        if (sum((x) => /TLSv1(\.[012])?$/.test(x.p) || isDraft(x.g))) {
+          const ask = async (bots) => {
+            const q = await call("POST", "/graphql", null, { query: oldClients(bots), variables: { z: id, s: start.toISOString(), e: end.toISOString() } });
+            const v = q.ok && gqlData(q.raw);
+            return v && v.viewer && v.viewer.zones && v.viewer.zones[0];
+          };
+          // Some plans don't offer the bot decision, so ask again without it.
+          const o = (await ask(true)) || (await ask(false));
+          if (o) {
+            const byHost = {};
+            for (const g of o.legacy || []) { const k = g.dimensions.clientRequestHTTPHost + " " + g.dimensions.clientSslProtocol; (byHost[k] = byHost[k] || []).push(g); }
+            Z.analytics.oldTlsClients = { ...split(o.legacy || []), hosts: Object.entries(byHost).map(([k, v]) => [k, split(v)]).sort((a, b) => b[1].total - a[1].total).slice(0, 8).map(([k, v]) => k + " " + v.total + " blocked=" + v.blocked + " automated=" + v.automated) };
+            Z.analytics.draftKyberClients = split(o.draft || []);
+          }
+        }
         const busy = (d.topHosts || []).map((h) => h.dimensions.clientRequestHTTPHost);
         radarCandidates = [...busy.filter((h) => radarCandidates.includes(h)), ...radarCandidates.filter((h) => !busy.includes(h))];
       } else {
@@ -270,8 +328,17 @@ async () => {
     const acctOut = {};
     acctOut.tunnels = val(tun, (r) => r.map((t) => t.name + " " + t.status + " conns=" + (t.connections || []).length + " versions=" + [...new Set((t.connections || []).map((c) => c.client_version))].join(",")));
     acctOut.deviceDefaultProfile = val(devDef, (r) => ({ tunnelProtocol: r.tunnel_protocol, mode: r.service_mode_v2 && r.service_mode_v2.mode }));
-    acctOut.deviceProfiles = val(devPol, (r) => r.map((p) => p.name + ":" + p.tunnel_protocol + (p.enabled === false ? ":disabled" : "")));
+    acctOut.deviceProfiles = val(devPol, (r) => r.map((p) => (p.name || "Default") + ":" + p.tunnel_protocol + (p.enabled === false ? ":disabled" : "")));
     acctOut.ipsecTunnels = val(ipsec, (r) => (r.ipsec_tunnels || []).map((t) => ({ name: t.name, applianceSite: !!t.cf1_site_id })));
+    // Appliance tunnels: the software version decides whether they use ML-KEM.
+    if (Array.isArray(acctOut.ipsecTunnels) && acctOut.ipsecTunnels.some((t) => t.applianceSite)) {
+      const [sites, conns] = await Promise.all([get(A + "/magic/sites", { per_page: 100 }), get(A + "/magic/connectors")]);
+      if (sites.ok && conns.ok) {
+        const ver = Object.fromEntries((conns.result || []).map((c) => [c.id, c.last_seen_version]));
+        const bySite = Object.fromEntries((sites.result || []).map((s) => [s.id, [s.connector_id, s.secondary_connector_id].filter(Boolean).map((c) => ver[c] || "unknown")]));
+        (ipsec.result.ipsec_tunnels || []).forEach((t, i) => { if (t.cf1_site_id) acctOut.ipsecTunnels[i].applianceVersions = bySite[t.cf1_site_id] || []; });
+      }
+    }
     acctOut.greTunnels = val(gre, (r) => (r.gre_tunnels || []).length);
     acctOut.gateway = val(gw, (r) => ({ tlsDecrypt: r.settings && r.settings.tls_decrypt && r.settings.tls_decrypt.enabled, fipsTls: r.settings && r.settings.fips && r.settings.fips.tls }));
     acctOut.gatewayCerts = val(gwCerts, (r) => r.map((c) => c.type + " inUse=" + c.in_use + " expires=" + c.expires_on));

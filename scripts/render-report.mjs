@@ -37,7 +37,7 @@ const css = fs.readFileSync(path.join(HERE, 'report.css'), 'utf8');
 const v = validateReport(R, checksMd);
 v.warnings.forEach((w) => console.log('WARN  ' + w));
 v.errors.forEach((e) => console.error('ERROR ' + e));
-console.log(`SCORE ${v.score === null ? 'n/a' : v.score} of 100, ${v.label}, ${v.scoredCount} areas scored, ${v.infoCount} Info, ${(R.findings || []).length} findings`);
+console.log(`SCORE ${v.score === null ? 'n/a' : v.score} of 100, ${v.label}, evidence for ${v.verifiedCount} of ${v.scoredCount} areas, ${v.infoCount} Info, ${(R.findings || []).length} findings`);
 if (v.errors.length) process.exit(2);
 if (has('--check')) process.exit(0);
 

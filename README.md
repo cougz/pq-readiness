@@ -19,12 +19,23 @@ node scripts/assess.mjs accounts
 node scripts/assess.mjs run reports/2026-12-17-example --account <32-hex-account-id> --customer "Example AG"
 ```
 
-The `login` command opens the Cloudflare sign-in and requests read scopes only. You can also pass a read-only token in `CLOUDFLARE_API_TOKEN`. Each run writes four files into `reports/<assessment>/`, which git ignores.
+The `login` command opens the Cloudflare sign-in and requests read scopes only. You can also pass a read-only token in `CLOUDFLARE_API_TOKEN`. To add origin tests or the status of IPsec tunnels, save the outputs into the report folder and run `evaluate` again, see [Add the results to the assessment](references/setup.md#add-the-results-to-the-assessment).
+
+Each run writes four files into `reports/<assessment>/`, which git ignores.
 
 - `collection.json` and `collect-*.json` hold the raw collector output from `https://mcp.cloudflare.com/mcp`.
 - `report.json` holds the deterministic evaluation from `scripts/lib/evaluate.mjs`.
 - `report.html` is a self-contained offline report with the 3D OSI stack, score gauge, traffic bars, filterable findings, action plan, coverage, one-pager PDF export, and Markdown copy.
 - `report.md` is the same report as Markdown.
+
+## How the score works
+
+- Every status follows from evidence, a measurement, a setting or a test output. A check without evidence is **Unverified**, never Green.
+- The score always comes with the number of areas that have evidence, for example "50 of 100, evidence for 3 of 5 areas".
+- An unverified check counts like the worst result it can have, so a missing permission never raises the score.
+- If the score drops, the summary names the findings behind it. It also says when the earlier report used other rules.
+
+The rules are in [`references/checks.md`](references/checks.md) and the scoring is in [`references/report-template.md`](references/report-template.md).
 
 ## Deploy the Worker
 
@@ -92,8 +103,9 @@ See [`references/setup.md`](references/setup.md) for the MCP read scopes and lea
 | `scripts/collect.js` | Read-only collector executed on `https://mcp.cloudflare.com/mcp` |
 | `scripts/origin-test.sh` | Origin and edge handshake test with OpenSSL 3.5 or later |
 | `scripts/render-report.mjs` | CLI wrapper around `scripts/lib/render.mjs` |
-| `scripts/lib/` | Shared pipeline for CLI and Worker (`mcp.mjs`, `oauth.mjs`, `collector.mjs`, `score.mjs`, `evaluate.mjs`, `narrate.mjs`, `render.mjs`, `wrapped-kit.mjs`, `brand.mjs`) |
+| `scripts/lib/` | Shared pipeline for CLI and Worker (`mcp.mjs`, `oauth.mjs`, `collector.mjs`, `score.mjs`, `evidence.mjs`, `evaluate.mjs`, `narrate.mjs`, `render.mjs`, `wrapped-kit.mjs`, `brand.mjs`) |
 | `wrangler.jsonc`, `package.json`, `.dev.vars.example` | Worker configuration, read by Wrangler and the Deploy to Cloudflare button |
 | `worker/` | Cloudflare Worker (`src/index.js`, `src/run.js`, `src/ui.js`, `src/access.js`, `src/session.js`, `setup-access.mjs`, `test-local.mjs`) |
+| `test/` | Regression tests for the rules, run with `npm test` |
 | `references/` | Check catalogue (`checks.md`), `narrate-prompt.md`, `report-template.md`, and `setup.md` |
 | `examples/` | Anonymised example (`example-report.json`, `example-report.html`, `example-report.md`, and `screenshot.png`) |
