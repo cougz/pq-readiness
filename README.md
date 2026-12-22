@@ -30,7 +30,22 @@ The `login` command opens the Cloudflare sign-in and requests read scopes only. 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cougz/pq-readiness)
 
-The button copies this repository to your GitHub or GitLab account, creates the KV namespace and the R2 bucket, and deploys the Worker to your `workers.dev` subdomain. Your account needs R2 and Zero Trust turned on.
+The button copies this repository to your GitHub or GitLab account, creates the KV namespace and the R2 bucket, and deploys the Worker to your `workers.dev` subdomain.
+
+### Requirements
+
+| What | Plan | Notes |
+|---|---|---|
+| Workers | **Workers Paid recommended** | The Workers AI model that writes the report summary needs Workers Paid. Without it, the report uses a built-in template summary. The Worker is tested on Workers Paid only, not on Workers Free. |
+| R2 | Free tier is enough for normal use | Turn R2 on in the dashboard first. This needs a payment method. |
+| Zero Trust (Cloudflare Access) | Zero Trust Free is enough | Choose a team name in the dashboard first. This needs payment details, also on the Free plan. |
+| Git | GitHub or GitLab account | For the button only. Self-hosted GitHub and GitLab don't work. |
+
+You need permission to manage Workers, KV, R2 and Access applications in the account. You don't need a domain, because the Worker runs on `workers.dev`. KV, Durable Objects and the daily cron trigger need no extra subscription.
+
+These requirements apply to the account that hosts the Worker. The account that you assess can be a different one, and its zones don't need a paid plan. The check is tested with Free and Enterprise zones.
+
+### Deploy with the button
 
 1. Select the button and connect your GitHub or GitLab account. If the dashboard then shows a general import page, select the button again.
 2. Fill in the setup page.
